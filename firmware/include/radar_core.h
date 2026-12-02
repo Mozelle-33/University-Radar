@@ -8,6 +8,9 @@
 #define RADAR_ADV_LENGTH 18
 #define RADAR_COOLDOWN_SECONDS 600
 #define RADAR_MIN_RSSI (-80)
+#define RADAR_DWELL_WINDOW_MS 5000
+#define RADAR_DWELL_MIN_MS 2000
+#define RADAR_TRACKED_PEERS 8
 typedef struct {
   uint32_t revision;
   uint32_t expires_at;
@@ -28,6 +31,15 @@ typedef struct {
   uint8_t require_school;
 } radar_peer_t;
 typedef struct {
+  radar_peer_t peer;
+  int64_t first_ms;
+  int64_t last_ms;
+  bool used;
+} radar_dwell_entry_t;
+typedef struct {
+  radar_dwell_entry_t entries[RADAR_TRACKED_PEERS];
+} radar_dwell_t;
+typedef struct {
   uint32_t sequence;
   uint32_t timestamp;
   uint8_t token[8];
@@ -44,10 +56,13 @@ typedef struct {
 } radar_store_t;
 bool radar_config_valid(const radar_config_t *config);
 bool radar_is_active(const radar_config_t *config, uint32_t now);
+bool radar_connection_allowed(bool settings_ready, bool has_bond, bool bonded_peer, bool window_open);
 uint8_t radar_popcount(uint16_t value);
 bool radar_matches(const radar_config_t *local, const radar_peer_t *peer, uint32_t now);
 void radar_encode_adv(const radar_config_t *config, const uint8_t token[8], uint8_t out[RADAR_ADV_LENGTH]);
 bool radar_decode_adv(const uint8_t *data, size_t length, radar_peer_t *peer);
+void radar_dwell_reset(radar_dwell_t *dwell);
+bool radar_dwell_ready(radar_dwell_t *dwell, const radar_peer_t *peer, int64_t seen_ms, bool matches);
 void radar_store_init(radar_store_t *store);
 bool radar_store_valid(const radar_store_t *store);
 bool radar_store_add(radar_store_t *store, const radar_peer_t *peer, uint32_t now);

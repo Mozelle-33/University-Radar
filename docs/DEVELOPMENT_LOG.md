@@ -361,3 +361,199 @@ HTTP-01 renewal requires port 80. Existing 443 and other listeners were not
 reconfigured, and the existing x-ui and xray-clash services retained their
 original running process IDs immediately after launch. This does not prove
 long-term performance, mobile native BLE, iOS build or real-user messaging.
+
+## Card hardware revision, 20 November 2026
+
+Recorded and rechecked on **24 November 2026**. This entry covers the 85.60 ×
+53.98 mm University Radar card edited in EasyEDA Pro 4.1.105. The delivered
+fabrication variants use two layers, 1.2 mm finished thickness and 1 oz outer
+copper. The fabrication specification omits impedance control.
+
+### Power and charging
+
+- Corrected the CJE3139K power-path MOSFET Q1. Its source now connects to
+  `SYS_RAW`, its drain to `VBAT`, and R22 pulls its USB-controlled gate node
+  low when USB is absent. The body diode now points from the battery toward
+  the system rail, removing the previous direct USB-to-battery path through Q1.
+- Connected the battery directly to the UMW TP4054 charge path. SW2 now drives
+  the AO3401A system-load MOSFET Q3, so the slide switch carries gate-bias
+  current. Changed R4 from 2 kΩ to 10 kΩ, which sets a nominal 100 mA charge
+  current for this TP4054 variant. Battery charge current, switch-off charging
+  and USB insertion/removal still need bench validation.
+- Estimated battery-side idle current at 3.7 V with USB disconnected and
+  indicators off. SW2 off gives about 8–12 µA from the charger and divider,
+  before other leakage. Powered idle with radio activity stopped gives about
+  0.09–0.11 mA if CH340N suspends or about 4.1 mA if it stays active. The firmware's
+  15% passive scan duty cycle adds an estimated 0.8–1.0 mA of receive load,
+  plus advertising and CPU activity. A 500 mAh battery at 80% usable capacity
+  allows about 2.38 mA average for seven days. These are design estimates.
+
+### BLE antenna and matching
+
+Compared the original serpentine antenna with an inverted-F antenna in openEMS
+0.37.0 over 2.402–2.480 GHz, using a 50 Ω reference at the antenna feed. The
+1.2 mm finished-board model used a nominal 1.11 mm FR-4 core and two combined
+core-thickness and permittivity cases. The original antenna with C6 at 1.2 pF
+had worst-band S11 near 0 dB in the nominal model. The inverted-F candidate
+with only a series 0.9 nH inductor yielded about −11.7 dB nominal worst-band
+S11 and about −7.2 dB at the least favorable sampled corner.
+
+Implemented the inverted-F as board copper. Gerber inspection confirmed a
+20.5 mm arm, 1.0 mm arm width, a 4.0 mm offset between feed and shorting
+branch, and a copper-free bottom layer under the radiating arm. The schematic
+and PCB include three antenna-side matching positions. Fit L5 at 0.9 nH and
+leave C6 and C20 unpopulated. A later layout pass moved C6 and C20 about 0.43 mm
+away from L5, adjusted the local ground returns and teardrops, and separated
+the annotations. The main feed and antenna copper geometry matched the
+pre-spacing version. The sweep preceded that spacing adjustment and used
+simplified planes and ideal matching elements in a bare-board model.
+
+### Fabrication variants and validation
+
+The full-board color version uses a navy front, a deep teal back and the
+Group 01 University Radar artwork. It requires white soldermask, ENIG and
+JLCEDA colorful silkscreen. The monochrome version uses standard white
+silkscreen on matte black soldermask. The two versions have independent
+EasyEDA project exports, Gerber ZIPs and front/back previews.
+[JLCEDA colorful silkscreen guide](https://prodocs.lceda.cn/cn/pcb/other-draw-colorful-silkscreen/index.html)
+
+| Check | Recorded result |
+| --- | --- |
+| EasyEDA rules and connectivity | Both variants have 0 ratlines and no new DRC markers. The 16 reported markers comprise four NFC footprint/trace clearance markers and twelve USB-C board-cutout clearance markers. On 24 November 2026, the project owner reviewed and accepted all 16 markers for this board revision. |
+| Electrical and mechanical source comparison | 1,541 records match across the color, monochrome and restored active-board snapshots, excluding silkscreen objects. |
+| Gerber and artifact recheck on 24 November | All six final artifacts matched the local manifest's byte counts and SHA-256 values. Both Gerber ZIPs passed CRC checks. The color package contains FCTS and FCBS. The monochrome package contains standard GTO and GBO. |
+| Artwork placement | Both color faces were checked in the EasyEDA preview. Gerber-derived inspection of the monochrome faces confirmed that the new artwork clears exposed pads and reads correctly from each side. |
+
+The six final artifacts and their checksums are in the local
+`outputs/eda-card-silkscreen-variants/` directory. The RF sweep, earlier
+manufacturing comparisons and edit backups are in the related local EDA
+output directories. These files are outside the Git publish allowlist.
+
+Physical acceptance remains open for charge current and USB power transitions,
+CH340N behavior after USB disconnect, battery current during scanning, and RF
+matching and range with the assembled enclosure and battery. The two physical
+boards tested earlier are documented in [HARDWARE_BRINGUP.md](HARDWARE_BRINGUP.md).
+
+## Independent 5 V COB card revision, 24 November 2026
+
+Created a separate EasyEDA Pro 4.1.105 project for the COB revision. It contains
+full-color and monochrome card boards, each with a COB power sheet. Verified
+both boards at 1.2 mm finished thickness, two copper layers and 1 oz outer
+copper. The earlier fabrication exports retained their original checksums.
+
+J1 has two plated through-hole wire pads at 2.54 mm pitch. Pin 1 is
+`COB_5V` and pin 2 is `GND`. The TPS2116 prioritizes USB and falls back
+to the protected one-cell battery. The TPS61023 boost stage supplies the
+nominal 5 V rail in battery mode. A 100 kΩ pull-down keeps the stage disabled
+until P0.02, shared with H2 pin 1, is driven high. Firmware activation and
+hardware acceptance are pending.
+[TI power multiplexer data sheet](https://www.ti.com/lit/ds/symlink/tps2116.pdf)
+[TI boost-converter data sheet](https://www.ti.com/lit/ds/symlink/tps61023.pdf)
+
+The design target is 500 mA at the output. A 0.5 m strip must therefore
+draw at most 5 W/m at 5 V. The stage can draw about 1 A from a 3.0 V cell at
+that output and 85% assumed efficiency, before other card loads. The strip
+rating, protected cell discharge capability, output voltage under load, and
+simultaneous radio performance still need physical checks.
+
+- Verified 103 PCB component designators and their pin nets against both
+  schematic variants. Each PCB has 31 new teardrops on the COB routing and
+  153 teardrops total after the editor rebuilt the inherited transitions in
+  the copied project.
+- Ran DRC after layout, teardrops and stackup changes. Each variant reports
+  zero ratlines, the 16 previously accepted clearance markers, and one
+  editor netlist diagnostic. The exported per-pin netlists agree across
+  both schematics and both PCBs.
+- Rechecked the project archive and both Gerber ZIPs. The copper, soldermask,
+  outline and drill geometry match across the two Gerber packages. The color
+  package includes the four JLC color-print files and the monochrome package
+  uses standard silkscreen. The archive, Gerbers and checksum manifest are
+  in the local `outputs/eda-card-cob-2026-11-24/` directory.
+
+## Week 11 evidence and native phone layout, 28 November 2026
+
+The public web study remained on the 24 November V2 build (`2b1e1e2`).
+A fresh browser context rechecked the live study at 390 CSS px. The
+62-second walkthrough shows opening the fictional A7F2 encounter, choosing
+a sharing field, saving back to that encounter, issuing a demo invitation,
+simulating consent and downloading a sample feedback note. Participant
+testing is scheduled for Week 12. See the [experience improvements and
+deployment record](UX_IMPROVEMENTS_2026-11-24.md).
+
+The native app now opens the Radar tab with connection state and a primary
+Connect or Sync action at the top. It offers encounter and intent shortcuts,
+four persistent tabs, bottom sheets, and safe-area spacing. The shared app
+retains its Chinese and English labels. The native-layout harness checked
+320, 390 and 430 CSS px, including sharing settings and returning to the
+same encounter. The web study retained its browser layout. All 37 automated
+tests passed.
+
+Android `:app:assembleDebug` produced a debug-signed APK. APK v2 signature
+verification, ADB installation and a cold launch passed on MuMu Android 15.
+Portrait checks covered the Chinese and English home screens, the encounter
+shortcut and the device bottom sheet. The emulator reported no BLE feature.
+
+[Xcode 26.5 on macOS](https://github.com/Mozelle-33/University-Radar/actions/runs/46118458680)
+built the iPhone Simulator app and an unsigned arm64 iPhone device app. A
+first launch capture was blank, so the simulator check was repeated and the
+final screenshot was inspected for visible onboarding. The verified
+Simulator capture shows the native welcome screen in portrait. Android and
+both iOS packages contain identical compiled JavaScript and CSS for this
+revision.
+
+The supplier order screenshot supplied on 28 November shows order Y51,
+placed on 20 November, for five double-sided 1.2 mm FR-4 card PCBs with white
+finish and ENIG. The order is marked shipped. Receipt, assembly and
+electrical acceptance are pending. The independent 24 November 5 V COB
+revision remains in design verification.
+
+The weekly report, architecture diagram, core-flow recording, build outputs
+and evidence index are archived in
+`outputs/Week11_Development_Evidence_2026-11-28/`.
+
+## iPhone USB installation and first launch, 28 November 2026
+
+Packaged the verified arm64 Week 11 build (`eb9fba4`) as an IPA.
+After installing the Apple Windows components, restarting and completing
+USB trust, Sideloadly 0.72 detected the connected iPhone. The device owner
+completed Apple account verification locally. Sideloadly reported
+`Done.` for the USB installation, and the device owner confirmed that
+University Radar opened to its welcome screen on the iPhone.
+
+Physical-device BLE pairing, settings sync and encounter retrieval
+remain pending.
+
+## Firmware v0.1.3 acceptance builds, 3 December 2026
+
+The public web study returned HTTP 200 on the `?study=1` entry. The existing
+Android emulator check and iPhone first launch remain the mobile baselines.
+The new firmware targets the offline sequence from phone configuration and
+clock sync through two-board matching, a saved encounter and BLE read-back.
+
+- Checked the latest card netlists. The original and no-COB card share the
+  active-low P0.25–P0.27 status LEDs and P0.04 battery input. The **standard**
+  build covers those two boards. The **card-cob** build is for 5 V COB Rev A.
+  It starts with P0.02 low and requests a 300 ms high pulse only after a
+  successful record write, with at least one second between pulse starts.
+  A timer clears the outputs while BLE sends a reply.
+- An unbonded board opens pairing for 60 seconds after valid settings load.
+  A bonded board accepts only its stored peer, including after a reboot.
+  Controller failures trigger a retry, and invalid saved settings are held
+  for inspection. Reconnection starts a new request assembly session.
+  Notifications go to the encrypted link that submitted the request.
+- Track each rotating token separately within a five-second observation
+  window. Changed rules and ineligible observations restart accumulation.
+  Save a record before giving feedback. Both builds use the existing v1
+  wire format, maintenance serial algorithm and NVS layout at `0x7A000`.
+
+| Build | Application bytes | Static RAM | Image verification |
+| --- | ---: | ---: | --- |
+| Standard | 159,356 | 36,870 | HEX checksum, BIN equality, boot vector and NVS boundary passed |
+| 5 V COB Rev A | 159,548 | 36,870 | Same checks passed, with P0.02 active-high overlay |
+
+Both nRF52832 ARM builds, the C11 regression suite, the shared protocol
+dictionary check and all 37 client tests passed. The two images and a checksum
+manifest are archived locally. No board was available during this pass.
+SWD programming and read-back, phone pairing, the two-board real-clock and
+Flash sequence, and the COB load and pulse measurements still need bench
+acceptance. See [the acceptance checklist](联调与验收.md).

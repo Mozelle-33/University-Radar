@@ -8,6 +8,9 @@ bool radar_config_valid(const radar_config_t *c) {
 bool radar_is_active(const radar_config_t *c, uint32_t now) {
   return radar_config_valid(c) && c->discovery && c->tags && now > 0 && now < c->expires_at;
 }
+bool radar_connection_allowed(bool settings_ready, bool has_bond, bool bonded_peer, bool window_open) {
+  return settings_ready && (has_bond ? bonded_peer : window_open);
+}
 uint8_t radar_popcount(uint16_t value) { uint8_t count = 0; for (; value; value &= (uint16_t)(value - 1)) count++; return count; }
 bool radar_matches(const radar_config_t *c, const radar_peer_t *p, uint32_t now) {
   if (!radar_is_active(c, now) || !p || c->mode != p->mode) return false;
@@ -29,12 +32,52 @@ bool radar_decode_adv(const uint8_t *data, size_t length, radar_peer_t *p) {
   p->mode = data[4]; p->school = data[5]; p->min_shared = data[6]; p->require_school = data[7]; p->tags = mask;
   memcpy(p->token, data + 10, 8); return true;
 }
+void radar_dwell_reset(radar_dwell_t *dwell) {
+  memset(dwell, 0, sizeof(*dwell));
+}
+static bool same_profile(const radar_peer_t *a, const radar_peer_t *b) {
+  return a->tags == b->tags && a->mode == b->mode && a->school == b->school
+    && a->min_shared == b->min_shared && a->require_school == b->require_school;
+}
+bool radar_dwell_ready(radar_dwell_t *dwell, const radar_peer_t *peer, int64_t seen_ms, bool matches) {
+  radar_dwell_entry_t *entry = NULL, *replacement = &dwell->entries[0];
+  for (size_t i = 0; i < RADAR_TRACKED_PEERS; i++) {
+    radar_dwell_entry_t *candidate = &dwell->entries[i];
+    if (candidate->used && !memcmp(candidate->peer.token, peer->token, sizeof(peer->token))) {
+      entry = candidate;
+      break;
+    }
+    if (replacement->used && (!candidate->used || candidate->last_ms < replacement->last_ms)) {
+      replacement = candidate;
+    }
+  }
+  if (entry && seen_ms <= entry->last_ms) return false;
+  if (!matches) {
+    if (entry) entry->used = false;
+    return false;
+  }
+  if (!entry || seen_ms - entry->first_ms > RADAR_DWELL_WINDOW_MS
+      || !same_profile(&entry->peer, peer)) {
+    if (!entry) entry = replacement;
+    *entry = (radar_dwell_entry_t){ .peer = *peer, .first_ms = seen_ms, .last_ms = seen_ms, .used = true };
+    return false;
+  }
+  entry->last_ms = seen_ms;
+  if (seen_ms - entry->first_ms < RADAR_DWELL_MIN_MS) return false;
+  /* Rate-limit recording attempts even when deduplication or Flash rejects one. */
+  entry->first_ms = seen_ms;
+  return true;
+}
 void radar_store_init(radar_store_t *s) { memset(s, 0, sizeof(*s)); s->format = 1; s->next_sequence = 1; }
 bool radar_store_valid(const radar_store_t *s) {
-  if (!s || s->format != 1 || s->count > RADAR_RECORD_CAPACITY || s->head >= RADAR_RECORD_CAPACITY || !s->next_sequence) return false;
+  if (!s || s->format != 1 || s->count > RADAR_RECORD_CAPACITY || s->head >= RADAR_RECORD_CAPACITY
+      || s->next_sequence <= s->count || (s->count < RADAR_RECORD_CAPACITY && s->head != s->count)) return false;
+  uint32_t sequence = s->next_sequence - s->count;
   for (uint16_t i = 0; i < s->count; ++i) {
     const radar_record_t *r = &s->records[(s->head + RADAR_RECORD_CAPACITY - s->count + i) % RADAR_RECORD_CAPACITY];
-    if (!r->sequence || r->sequence >= s->next_sequence || r->mode > 1 || r->school < 1 || r->school > 3 || (r->tags & ~RADAR_TAG_MASK)) return false;
+    if (r->sequence != sequence || r->mode > 1 || r->school < 1 || r->school > 3
+        || !r->tags || (r->tags & ~RADAR_TAG_MASK)) return false;
+    sequence++;
   }
   return true;
 }

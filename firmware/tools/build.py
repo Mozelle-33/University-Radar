@@ -4,6 +4,7 @@ The PlatformIO SDK's full manifest includes many unrelated optional stacks. This
 entry point invokes Zephyr's supported CMake workflow with explicit ZEPHYR_MODULES.
 It does not alter the vendor SDK or its west.yml.
 """
+import argparse
 import hashlib
 import io
 import json
@@ -18,7 +19,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = Path(os.environ.get('PLATFORMIO_CORE_DIR', Path.home() / '.platformio')) / 'packages'
-BUILD = ROOT / 'build' / 'nrf52832'
 
 
 def tool(name, version, executable):
@@ -76,6 +76,14 @@ def run(command, env, log):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--variant', default='standard', choices=('standard', 'card-cob'),
+                        help='standard: original and no-COB boards; card-cob: 5 V COB Rev A only')
+    args = parser.parse_args()
+    build = ROOT / 'build' / ('nrf52832-cob' if args.variant == 'card-cob' else 'nrf52832')
+    overlays = [ROOT / 'boards/radar.overlay']
+    if args.variant == 'card-cob':
+        overlays.append(ROOT / 'boards/radar_cob.overlay')
     sdk = tool('framework-zephyr', '2.20701.220422', 'west.yml')
     compiler = tool('toolchain-gccarmnoneeabi', '1.80201.181220', 'bin/arm-none-eabi-gcc.exe')
     cmake = tool('tool-cmake', '3.21.3', 'bin/cmake.exe') / 'bin/cmake.exe'
@@ -83,17 +91,18 @@ def main():
     dtc = tool('tool-dtc', '1.4.7', 'dtc.exe') / 'dtc.exe'
     manifest = yaml.safe_load((sdk / 'west.yml').read_text())['manifest']
     modules = [module(sdk, manifest, name) for name in ['cmsis', 'hal_nordic', 'tinycrypt']]
-    BUILD.mkdir(parents=True, exist_ok=True)
+    build.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env.update(ZEPHYR_BASE=str(sdk), ZEPHYR_TOOLCHAIN_VARIANT='gnuarmemb', GNUARMEMB_TOOLCHAIN_PATH=str(compiler))
     env['PATH'] = str(dtc.parent) + os.pathsep + str(ninja.parent) + os.pathsep + env['PATH']
-    with (BUILD / 'build.log').open('w', encoding='utf-8') as log:
-        run([cmake, '-GNinja', '-S', ROOT / 'zephyr', '-B', BUILD,
+    with (build / 'build.log').open('w', encoding='utf-8') as log:
+        run([cmake, '-GNinja', '-S', ROOT / 'zephyr', '-B', build,
              '-DBOARD=nrf52dk_nrf52832', f'-DPYTHON_EXECUTABLE={sys.executable}', f'-DPython3_EXECUTABLE={sys.executable}',
              f'-DCMAKE_MAKE_PROGRAM={ninja.as_posix()}', f'-DDTC={dtc.as_posix()}',
+             '-DDTC_OVERLAY_FILE=' + ';'.join(p.as_posix() for p in overlays),
              '-DZEPHYR_MODULES=' + ';'.join(p.as_posix() for p in modules)], env, log)
-        run([ninja, '-C', BUILD, '-j', '4'], env, log)
-    print(f'HEX: {BUILD / "zephyr/zephyr.hex"}')
+        run([ninja, '-C', build, '-j', '4'], env, log)
+    print(f'{args.variant} HEX: {build / "zephyr/zephyr.hex"}')
 
 
 if __name__ == '__main__':

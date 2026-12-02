@@ -1,8 +1,8 @@
-# nRF52832 固件 v0.1
+# nRF52832 固件 v0.1.3
 
 目标为 NRF52832-QFAA（512KB Flash / 64KB RAM）裸 IC 自制板。使用 PlatformIO Nordic nRF52 10.12.0 中固定的 Zephyr 2.7.1 工具链，以取得可复现的首轮验证环境。后续量产应单独规划受维护 SDK 的迁移、依赖与安全审查。
 
-`nrf52_dk` 仅作为同芯片的构建起点；`boards/radar.overlay` 和代码按用户板卡引脚覆盖，不要求使用 DK 或蓝牙模块。
+`nrf52_dk` 是同芯片的构建起点。`boards/radar.overlay` 对应原型板与 11 月无 COB 卡片的共用三色状态灯和电池采样。独立的 5 V COB Rev A 使用附加覆盖 `boards/radar_cob.overlay`。
 
 ## 板级配置
 
@@ -10,15 +10,16 @@
 |---|---|---|
 | 红灯 LED_R | P0.25 | 低电平点亮；持久化／扫描故障短闪 |
 | 绿灯 LED_G | P0.26 | 低电平点亮；成功保存同频相遇后亮300ms |
-| 蓝灯 LED_B | P0.27 | 低电平点亮；首次绑定窗口每4秒短闪25ms |
+| 蓝灯 LED_B | P0.27 | 低电平点亮；未绑定设备的首次绑定窗口每4秒短闪25ms |
 | 电池采样 | P0.04 / AIN2 | 1MΩ＋1MΩ，内部0.6V参考／1⁄6增益，12bit，40µs采样 |
 | TXD / RXD | P0.06 / P0.08 | 预留；首版不启动 UART，避免持续耗电 |
 | RESET / SW1 | P0.21 | `CONFIG_GPIO_AS_PINRESET=y`，不当普通按键读取 |
 | 高频／低频时钟 | 32MHz / 32.768kHz | 外部晶振；LF预算暂设50ppm，需按实物晶振全温规格调整 |
 | 内部DC/DC | DCC / DEC4外围 | 启用；上电前核对电感与去耦连接 |
-| USB-C | 供电 | 无USB数据或USB烧录支持 |
+| USB-C | 供电；卡片版另有 CH340N | 固件通过 SWD 烧录，本版 UART 关闭 |
+| 5 V COB 使能 | P0.02 | 仅 `card-cob` 镜像配置；默认低电平，记录保存成功后请求 300 ms 高电平，启动间隔至少 1 秒 |
 
-电池百分比按3.3–4.2V线性估计，没有测得的电芯曲线。没有连接 CHRG 状态到 GPIO，不能判断是否正在充电。没有控制振动器。
+电池百分比按 3.3–4.2 V 线性估计。此版的交互提示使用三色状态灯和可选 COB 使能。卡片的 WS2812、六个蓝色装饰灯、蜂鸣器和新增按键单独留给板上验证与交互设计。
 
 ## 构建
 
@@ -33,9 +34,12 @@ python -m venv .venv
 ```powershell
 python ..\scripts\generate_protocol.py --check
 .\.venv\Scripts\python.exe tools/build.py
+.\.venv\Scripts\python.exe tools/build.py --variant card-cob
 ```
 
-输出位于 `build/nrf52832/zephyr/zephyr.hex`，完整日志在 `build/nrf52832/build.log`。工程从 Flash 地址0启动，使用 Zephyr 蓝牙协议栈，不依赖 S132、Arduino bootloader 或 Nordic DFU。**不要把本工程应用镜像与 S132 同时烧在地址0。**
+默认 `standard` 镜像位于 `build/nrf52832/zephyr/zephyr.hex`，适用于旧原型和新版无 COB 卡片。只有装配了 5 V COB 开关电路的 Rev A 使用 `build/nrf52832-cob/zephyr/zephyr.hex`。各版本的 `build.log` 在对应构建目录。工程从 Flash 地址 0 启动并使用 Zephyr 蓝牙协议栈。应用和现有引导程序的地址须在烧录前核对。
+
+两版保留相同的 BLE v1 协议、设备编号、配置结构和地址 `0x7A000` 起的 NVS。升级时应先确认目标、保存备份，再仅写应用页。COB 版首先在限流工装上检查 P0.02 低电平、脉冲时间、5 V 带载和温升。
 
 构建脚本使用固定版本的 PlatformIO 工具包，调用 Zephyr 标准 CMake / Ninja 流程，并从 SDK 自带的 `west.yml` 只加载 CMSIS、Nordic HAL、TinyCrypt 三项固定提交。缺少模块时从 Zephyr 官方 GitHub 下载对应提交归档，不修改第三方 SDK 的 manifest。首轮下载安装耗时较长；工具和模块就绪后为增量编译。脚本当前针对 Windows 工具包。
 
@@ -64,9 +68,9 @@ cc -std=c11 -Wall -Wextra -Werror -Iinclude src/radar_core.c src/wire.c tests/te
 固件0.1.2增加稳定的维护编号：加密`status`响应提供 `UR-` 加16位十六进制的`serialNumber`。该值由硬件ID经带固定前缀的SHA-256派生，不写入NVS；重刷和清除配置后仍保持一致。配置／暂停状态的蓝牙名称为 `UR` 加编号末6位，长度8字节，与Flags和128位服务UUID合计31字节。匹配开启时仍发送轮换token，scan response使用通用名称 `UR-Radar`；具体格式与可关联性说明见 [BLE协议](../docs/BLE协议_v1.md)。
 
 1. 上电读取 NVS 配置与64条循环记录；不信任断电前的 Unix 时间，等待手机同步校时。
-2. 前60秒提供首次绑定窗口，蓝灯短闪。GATT要求加密，采用Just Works绑定。窗口过后只接受已绑定身份连接；没有绑定时仍可扫描响应，但不接受新连接。
+2. 存储成功加载后，未绑定设备提供 60 秒首次绑定窗口，蓝灯短闪。已有绑定的设备在重启期间也只接受原手机。设置加载失败时，设备保留存储并用红灯提示。GATT 要求加密，采用 Just Works。
 3. 手机按 v1 协议写配置，Flash成功后才确认版本；不写入姓名或联系方式。
-4. 设备在意向有效期间自行广播、扫描、比较双方规则；记录成功保存后绿灯提示。
+4. 设备在意向有效期间自行广播、扫描、比较双方规则。每个临时代号独立跟踪，在 5 秒窗口内至少相隔 2 秒的有效观测才尝试记录。收到新配置时重新累计。Flash 保存成功后才提示。
 5. 日志分页读取不删除原始记录。Flash满时覆盖最老相遇；NVS负责页管理。
 6. 意向到期停止匹配广播与扫描；仍保留原手机配置连接能力。断电重启后需要重新校时。
 

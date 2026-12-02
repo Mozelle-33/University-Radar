@@ -4,7 +4,43 @@
 #include <stdio.h>
 #include <string.h>
 static radar_store_t store;
+static void test_phone_admission(void) {
+  assert(radar_connection_allowed(true, false, false, true));
+  assert(!radar_connection_allowed(true, false, false, false));
+  assert(!radar_connection_allowed(true, true, false, true));
+  assert(!radar_connection_allowed(true, true, false, false));
+  assert(radar_connection_allowed(true, true, true, true));
+  assert(radar_connection_allowed(true, true, true, false));
+  assert(!radar_connection_allowed(false, false, false, true));
+  assert(!radar_connection_allowed(false, true, true, false));
+  puts("PASS: first-phone window, saved bond and failed settings admission");
+}
+static void test_dwell_tracking(void) {
+  radar_dwell_t dwell;
+  radar_dwell_reset(&dwell);
+  radar_peer_t a = { .tags = 3, .school = 1, .min_shared = 1, .token = {1} };
+  radar_peer_t b = { .tags = 3, .school = 1, .min_shared = 1, .token = {2} };
+  assert(!radar_dwell_ready(&dwell, &a, 1000, true));
+  assert(!radar_dwell_ready(&dwell, &b, 1300, true));
+  assert(!radar_dwell_ready(&dwell, &a, 2999, true));
+  assert(radar_dwell_ready(&dwell, &a, 3000, true));
+  assert(radar_dwell_ready(&dwell, &b, 3300, true));
+  assert(!radar_dwell_ready(&dwell, &a, 3100, true));
+  assert(!radar_dwell_ready(&dwell, &a, 8001, true));
+  assert(!radar_dwell_ready(&dwell, &a, 8500, true));
+  a.tags = 5;
+  assert(!radar_dwell_ready(&dwell, &a, 10001, true));
+  assert(radar_dwell_ready(&dwell, &a, 12001, true));
+  assert(!radar_dwell_ready(&dwell, &a, 12200, false));
+  assert(!radar_dwell_ready(&dwell, &a, 14001, true));
+  radar_dwell_reset(&dwell);
+  assert(!radar_dwell_ready(&dwell, &a, 16001, true));
+  assert(!radar_dwell_ready(&dwell, &a, 16000, true));
+  puts("PASS: concurrent peers, bounded dwell, changed rules and stale sightings");
+}
 int main(void) {
+  test_phone_admission();
+  test_dwell_tracking();
   radar_config_t c = { .revision = 1, .expires_at = 2000000000, .tags = 3, .mode = 0, .school = 1, .min_shared = 1, .require_school = 1, .discovery = 1 };
   radar_peer_t p = { .tags = 3, .mode = 0, .school = 1, .min_shared = 1, .require_school = 1, .token = {1,2,3,4,5,6,7,8} };
   uint32_t now = 1800000000;
@@ -32,6 +68,11 @@ int main(void) {
   radar_record_t out[8]; bool more = false; size_t total = 0, n; uint32_t cursor = 0;
   do { n = radar_store_page(&store, cursor, out, 8, &more); total += n; if (n) cursor = out[n-1].sequence; } while(more);
   assert(total == 64); assert(radar_store_page(&store, cursor, out, 8, &more) == 0); assert(!more);
+  uint32_t saved_sequence = store.records[store.head].sequence;
+  store.records[store.head].sequence = store.records[(store.head + 1) % RADAR_RECORD_CAPACITY].sequence;
+  assert(!radar_store_valid(&store));
+  store.records[store.head].sequence = saved_sequence;
+  assert(radar_store_valid(&store));
   store.count = 65; assert(!radar_store_valid(&store));
   puts("PASS: dedup, backwards clock, ring overwrite, validation and cursor pagination");
   wire_rx_t rx; wire_reset(&rx);
@@ -42,14 +83,26 @@ int main(void) {
     size_t bytes = wire_encode_frame(42, json, length, i, f);
     f[1] = 1;
     assert(bytes <= 20);
-    int result = wire_accept(&rx, f, bytes, 1000 + i);
+    int result = wire_accept(&rx, 1, f, bytes, 1000 + i);
     assert(result == ((size_t)i + 1u == frames));
   }
   assert(rx.id == 42); assert(!strcmp(rx.json, json));
-  uint8_t f[20]; size_t bytes = wire_encode_frame(42, json, length, 0, f); f[1] = 1; f[5] = 0; assert(wire_accept(&rx, f, bytes, 2000) == -1);
-  bytes = wire_encode_frame(42, json, length, 0, f); f[1] = 1; assert(wire_accept(&rx, f, bytes, 2000) == 0);
-  bytes = wire_encode_frame(42, json, length, 1, f); f[1] = 1; assert(wire_accept(&rx, f, bytes, 18000) == -1);
+  uint8_t f[20]; size_t bytes = wire_encode_frame(42, json, length, 0, f); f[1] = 1; f[5] = 0;
+  assert(wire_accept(&rx, 1, f, bytes, 2000) == -1);
+  bytes = wire_encode_frame(42, json, length, 0, f); f[1] = 1;
+  assert(wire_accept(&rx, 1, f, bytes, 2000) == 0);
+  bytes = wire_encode_frame(42, json, length, 1, f); f[1] = 1;
+  assert(wire_accept(&rx, 1, f, bytes, 18000) == -1);
+  bytes = wire_encode_frame(42, json, length, 0, f); f[1] = 1;
+  assert(wire_accept(&rx, 1, f, bytes, 19000) == 0);
+  bytes = wire_encode_frame(42, json, length, 1, f); f[1] = 1;
+  assert(wire_accept(&rx, 2, f, bytes, 19001) == -1);
+  for (uint8_t i = 0; i < frames; ++i) {
+    bytes = wire_encode_frame(42, json, length, i, f); f[1] = 1;
+    assert(wire_accept(&rx, 2, f, bytes, 20000 + i) == ((size_t)i + 1u == frames));
+  }
+  assert(rx.session == 2 && !strcmp(rx.json, json));
   assert(!wire_encode_frame(42, json, WIRE_MAX + 1, 0, f));
-  puts("PASS: 20-byte wire framing, request reconstruction, timeout and bounds");
+  puts("PASS: 20-byte wire framing, reconnect isolation, timeout and bounds");
   puts("All firmware core assertions passed."); return 0;
 }

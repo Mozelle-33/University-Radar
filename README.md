@@ -1,6 +1,9 @@
 # University Radar
 
-**Development preview — one-board Windows encrypted GATT and Edge sync checked; new-host commissioning and full device acceptance remain pending.**
+**Development preview, 3 December 2026.** The v0.1.3 nRF52832 acceptance images
+passed the build and integrity checks. The iPhone app opened on a physical
+phone, and the Android preview ran in an emulator. See the
+[current development record](docs/DEVELOPMENT_LOG.md).
 
 University Radar explores offline, consent-based connections in university settings:
 shared interests and research directions before graduation, and school, discipline,
@@ -16,7 +19,7 @@ hypotheses, not validated measures of compatibility.
 - nRF52832-QFAA bare-IC firmware: local two-sided matching, short LED feedback,
   64 Flash encounter records, BLE configuration, pagination and first-phone bonding.
 - Shared protocol dictionary in `shared/radar-v1.json`.
-- Stable maintenance serials in firmware v0.1.2: a numbered setup name for
+- Stable maintenance serials introduced in firmware v0.1.2: a numbered setup name for
   selecting a device and a full serial in the shared web/native device panel.
   Old firmware stays usable and is labelled as not providing a serial.
 
@@ -61,7 +64,8 @@ See [firmware build and pin configuration](firmware/README.md),
 [BLE protocol](docs/BLE协议_v1.md) and [hardware acceptance checklist](docs/联调与验收.md).
 Generate or check shared constants with `python scripts/generate_protocol.py --check`.
 After a firmware build, `python scripts/verify_artifacts.py` checks its HEX/BIN image
-and native project metadata.
+and native project metadata. For the independent 5 V COB card, build and verify
+with `--variant card-cob`.
 
 The firmware starts at Flash address 0 and includes the Zephyr Bluetooth stack.
 Do not combine it at address 0 with S132 or another bootloader. Confirm the custom
@@ -71,9 +75,10 @@ or programming it. Vibration is not implemented; this revision uses LEDs.
 Android APK compilation requires JDK 21 and Android SDK Platform 36. On Windows,
 run `npm run native:sync` in `software`, then run `gradlew.bat :app:assembleDebug`
 in `software/android` with `JAVA_HOME` and `ANDROID_HOME` configured. The output
-is `software/android/app/build/outputs/apk/debug/app-debug.apk`. This is a debug
-build, not a signed release. iOS IPA compilation and signing require macOS and
-Xcode. Neither platform has been validated on a physical phone in this preview.
+is the debug-signed `software/android/app/build/outputs/apk/debug/app-debug.apk`.
+The iOS native build uses Xcode on macOS. Its Week 11 device build was
+development-signed and installed by USB from Windows. BLE checks on physical
+Android and iPhone devices are pending.
 
 ## Validation status
 

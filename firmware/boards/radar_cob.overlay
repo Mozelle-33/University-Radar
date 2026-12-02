@@ -1,0 +1,11 @@
+/* 24 November 5 V COB Rev A only. P0.02 drives the active-high power enable.
+ * An external 100 kOhm pull-down keeps it off before firmware starts.
+ */
+/ {
+  radar-accessories {
+    compatible = "gpio-leds";
+    cob_enable: cob-enable {
+      gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+    };
+  };
+};

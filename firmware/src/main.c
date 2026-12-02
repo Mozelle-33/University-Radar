@@ -1,5 +1,5 @@
-/* University Radar v0.1: nRF52832-QFAA, Zephyr Bluetooth controller and host.
- * Pins follow the user's 2026-10-09 schematic, not the nRF52 DK connectors.
+/* University Radar: nRF52832-QFAA, Zephyr Bluetooth controller and host.
+ * The three status LEDs follow both the original and card schematics.
  * This application is flashed from address 0 via SWD, without SoftDevice/bootloader.
  */
 #include <zephyr.h>
@@ -29,8 +29,13 @@
 #define LED_RED 25
 #define LED_GREEN 26
 #define LED_BLUE 27
+#define FIRMWARE_VERSION "0.1.3-zephyr"
 #define PAIRING_WINDOW_MS 60000
 #define TOKEN_ROTATION_MS (15u * 60u * 1000u)
+#define RADIO_RETRY_MS 750
+#define MATCH_LED_MS 300
+BUILD_ASSERT(sizeof(radar_config_t) == 16, "Keep the v1 config layout in NVS");
+BUILD_ASSERT(sizeof(radar_store_t) == 1292, "Keep the v1 record layout in NVS");
 static struct bt_uuid_128 service_uuid = BT_UUID_INIT_128(RADAR_SERVICE_UUID_BYTES);
 static struct bt_uuid_128 write_uuid = BT_UUID_INIT_128(RADAR_WRITE_UUID_BYTES);
 static struct bt_uuid_128 notify_uuid = BT_UUID_INIT_128(RADAR_NOTIFY_UUID_BYTES);
@@ -38,18 +43,20 @@ static const struct device *gpio;
 static const struct device *adc;
 static radar_config_t config = { .revision = 1, .school = 1, .min_shared = 1, .require_school = 1 };
 static radar_store_t store, next_store;
+static radar_dwell_t dwell;
 static wire_rx_t rx;
 static uint8_t token[8], adv_payload[RADAR_ADV_LENGTH];
 /* Maintenance identity is independent of Flash settings and rotating peer tokens. */
 static char device_serial[20], setup_name[9];
 static uint32_t epoch_base;
-static int64_t epoch_uptime, token_uptime, green_until;
-static bool advertising, scanning, loaded_config, flash_fault, radio_fault;
+static int64_t epoch_uptime, token_uptime, pairing_deadline;
+static bool advertising, scanning, settings_ready, flash_fault, radio_fault, commissioning;
 static atomic_t radio_dirty = ATOMIC_INIT(1);
-static atomic_t notify_enabled;
+static atomic_t match_led_on;
 static struct bt_conn *connection;
+static uint32_t connection_session;
 K_MUTEX_DEFINE(connection_lock);
-typedef struct { uint8_t length; uint8_t data[20]; } rx_frame_t;
+typedef struct { uint32_t session; uint8_t length; uint8_t data[20]; } rx_frame_t;
 typedef struct { radar_peer_t peer; int64_t seen; } sighting_t;
 K_MSGQ_DEFINE(rx_queue, sizeof(rx_frame_t), 24, 4);
 K_MSGQ_DEFINE(peer_queue, sizeof(sighting_t), 8, 4);
@@ -74,6 +81,39 @@ static bool init_device_identity(void) {
 
 static uint32_t epoch_now(void) { return epoch_base ? epoch_base + (uint32_t)((k_uptime_get() - epoch_uptime) / 1000) : 0; }
 static void led(unsigned int pin, bool on) { if (gpio) gpio_pin_set(gpio, pin, !on); }
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cob_enable), okay)
+static const struct gpio_dt_spec cob_output = GPIO_DT_SPEC_GET(DT_NODELABEL(cob_enable), gpios);
+static bool cob_ready;
+static int64_t cob_next_pulse;
+#endif
+
+static void stop_match_feedback(struct k_timer *timer) {
+  ARG_UNUSED(timer);
+  led(LED_GREEN, false);
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cob_enable), okay)
+  if (cob_ready) gpio_pin_set_dt(&cob_output, 0);
+#endif
+  atomic_clear(&match_led_on);
+}
+K_TIMER_DEFINE(match_timer, stop_match_feedback, NULL);
+
+static void match_feedback(void) {
+  unsigned int key = irq_lock();
+  if (atomic_cas(&match_led_on, 0, 1)) {
+    led(LED_GREEN, true);
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cob_enable), okay)
+    int64_t now = k_uptime_get();
+    if (cob_ready && now >= cob_next_pulse && !gpio_pin_set_dt(&cob_output, 1)) {
+      cob_next_pulse = now + 1000;
+    }
+#endif
+    /* The timer turns off the on-chip GPIOs while BLE can keep sending. */
+    k_timer_start(&match_timer, K_MSEC(MATCH_LED_MS), K_NO_WAIT);
+  }
+  irq_unlock(key);
+}
+
 static void error_reply(const char *message) { snprintf(response, sizeof(response), "{\"ok\":false,\"error\":\"%s\"}", message); response_length = strlen(response); }
 static bool append(const char *format, ...) {
   va_list args; va_start(args, format);
@@ -82,46 +122,95 @@ static bool append(const char *format, ...) {
   response_length += count; return true;
 }
 static int radar_settings_set(const char *key, size_t length, settings_read_cb read, void *arg) {
-  if (!strcmp(key, "config") && length == sizeof(config)) {
+  if (!strcmp(key, "config")) {
     radar_config_t candidate;
-    if (read(arg, &candidate, sizeof(candidate)) == sizeof(candidate) && radar_config_valid(&candidate)) { config = candidate; loaded_config = true; }
+    if (length == sizeof(candidate) && read(arg, &candidate, sizeof(candidate)) == sizeof(candidate)
+        && radar_config_valid(&candidate)) config = candidate;
+    else flash_fault = true;
     return 0;
   }
-  if (!strcmp(key, "store") && length == sizeof(store)) {
-    if (read(arg, &next_store, sizeof(next_store)) == sizeof(next_store) && radar_store_valid(&next_store)) store = next_store;
+  if (!strcmp(key, "store")) {
+    if (length == sizeof(next_store) && read(arg, &next_store, sizeof(next_store)) == sizeof(next_store)
+        && radar_store_valid(&next_store)) store = next_store;
+    else flash_fault = true;
     return 0;
   }
   return -ENOENT;
 }
 SETTINGS_STATIC_HANDLER_DEFINE(radar, "radar", NULL, radar_settings_set, NULL, NULL);
 
-static struct bt_conn *get_connection(void) {
+typedef struct {
+  bt_addr_le_t address;
+  bool present;
+} paired_phone_t;
+static void remember_bond(const struct bt_bond_info *info, void *user) {
+  paired_phone_t *phone = user;
+  bt_addr_le_copy(&phone->address, &info->addr);
+  phone->present = true;
+}
+static paired_phone_t read_bond(void) {
+  paired_phone_t phone = {0};
+  bt_foreach_bond(BT_ID_DEFAULT, remember_bond, &phone);
+  return phone;
+}
+static bool pairing_window_open(void) {
+  return k_uptime_get() < pairing_deadline;
+}
+static bool allow_phone(const struct bt_conn *conn) {
+  paired_phone_t phone = read_bond();
+  bool known = phone.present && !bt_addr_le_cmp(bt_conn_get_dst(conn), &phone.address);
+  return radar_connection_allowed(settings_ready, phone.present, known, pairing_window_open());
+}
+static enum bt_security_err pairing_accept(struct bt_conn *conn,
+                                          const struct bt_conn_pairing_feat *features) {
+  ARG_UNUSED(features);
+  return allow_phone(conn) ? BT_SECURITY_ERR_SUCCESS : BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+}
+static const struct bt_conn_auth_cb auth_callbacks = { .pairing_accept = pairing_accept };
+static struct bt_conn *get_connection(uint32_t session) {
   struct bt_conn *result;
-  k_mutex_lock(&connection_lock, K_FOREVER); result = connection ? bt_conn_ref(connection) : NULL; k_mutex_unlock(&connection_lock); return result;
+  k_mutex_lock(&connection_lock, K_FOREVER);
+  result = connection && (!session || session == connection_session) ? bt_conn_ref(connection) : NULL;
+  k_mutex_unlock(&connection_lock);
+  return result;
 }
 static void connected(struct bt_conn *conn, uint8_t error) {
   if (error) { atomic_set(&radio_dirty, 1); return; }
+  if (!allow_phone(conn)) {
+    atomic_set(&radio_dirty, 1);
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    return;
+  }
   k_mutex_lock(&connection_lock, K_FOREVER);
   if (connection) bt_conn_unref(connection);
-  connection = bt_conn_ref(conn); k_mutex_unlock(&connection_lock);
-  atomic_set(&notify_enabled, 0);
+  connection = bt_conn_ref(conn);
+  if (++connection_session == 0) connection_session++;
+  k_mutex_unlock(&connection_lock);
   atomic_set(&radio_dirty, 1);
   /* Encrypted transport with Just Works bonding. No MITM protection without an I/O channel. */
   bt_conn_set_security(conn, BT_SECURITY_L2);
 }
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
-  ARG_UNUSED(conn); ARG_UNUSED(reason);
+  ARG_UNUSED(reason);
   k_mutex_lock(&connection_lock, K_FOREVER);
-  if (connection) { bt_conn_unref(connection); connection = NULL; }
+  if (connection == conn) {
+    bt_conn_unref(connection);
+    connection = NULL;
+    k_msgq_purge(&rx_queue);
+  }
   k_mutex_unlock(&connection_lock);
-  atomic_set(&notify_enabled, 0); k_msgq_purge(&rx_queue); atomic_set(&radio_dirty, 1);
+  atomic_set(&radio_dirty, 1);
 }
 static struct bt_conn_cb connection_callbacks = { .connected = connected, .disconnected = disconnected };
-static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value) { ARG_UNUSED(attr); atomic_set(&notify_enabled, value == BT_GATT_CCC_NOTIFY); }
 static ssize_t write_frame(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buffer, uint16_t length, uint16_t offset, uint8_t flags) {
   ARG_UNUSED(attr); ARG_UNUSED(flags);
   if (offset || length < 7 || length > 20 || bt_conn_get_security(conn) < BT_SECURITY_L2) return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
-  rx_frame_t frame = { .length = length }; memcpy(frame.data, buffer, length);
+  k_mutex_lock(&connection_lock, K_FOREVER);
+  uint32_t session = connection == conn ? connection_session : 0;
+  k_mutex_unlock(&connection_lock);
+  if (!session) return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+  rx_frame_t frame = { .session = session, .length = length };
+  memcpy(frame.data, buffer, length);
   if (k_msgq_put(&rx_queue, &frame, K_NO_WAIT)) return BT_GATT_ERR(BT_ATT_ERR_INSUFFICIENT_RESOURCES);
   return length;
 }
@@ -129,23 +218,24 @@ BT_GATT_SERVICE_DEFINE(radar_service,
   BT_GATT_PRIMARY_SERVICE(&service_uuid),
   BT_GATT_CHARACTERISTIC(&write_uuid.uuid, BT_GATT_CHRC_WRITE, BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_frame, NULL),
   BT_GATT_CHARACTERISTIC(&notify_uuid.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL, NULL),
-  BT_GATT_CCC(ccc_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)
+  BT_GATT_CCC(NULL, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)
 );
-static int send_response(uint16_t id) {
-  struct bt_conn *conn = get_connection();
-  if (!conn || !atomic_get(&notify_enabled)) { if (conn) bt_conn_unref(conn); return -ENOTCONN; }
+static int send_response(struct bt_conn *conn, uint16_t id) {
+  const struct bt_gatt_attr *notify = &radar_service.attrs[4];
+  if (bt_conn_get_security(conn) < BT_SECURITY_L2
+      || !bt_gatt_is_subscribed(conn, notify, BT_GATT_CCC_NOTIFY)) return -ENOTCONN;
   size_t count = (response_length + WIRE_PAYLOAD - 1) / WIRE_PAYLOAD;
   int result = 0;
   for (uint8_t index = 0; index < count; index++) {
     uint8_t frame[20]; size_t length = wire_encode_frame(id, response, response_length, index, frame);
     for (unsigned int retry = 0; retry < 60; retry++) {
-      result = bt_gatt_notify(conn, &radar_service.attrs[4], frame, length);
+      result = bt_gatt_notify(conn, notify, frame, length);
       if (result != -ENOMEM && result != -EAGAIN) break;
       k_sleep(K_MSEC(10));
     }
     if (result) break;
   }
-  bt_conn_unref(conn); return result;
+  return result;
 }
 static uint8_t battery_percent(void) {
   static uint8_t last = 0;
@@ -221,18 +311,23 @@ static void records_response(const struct json_request *request) {
   }
   append("],\"nextCursor\":\"%lu\",\"hasMore\":%s}", (unsigned long)cursor, more ? "true" : "false");
 }
+static void reset_sightings(void) {
+  k_msgq_purge(&peer_queue);
+  radar_dwell_reset(&dwell);
+}
 static void handle_request(void) {
   struct json_request request = { .config = { .discovery = -1, .requireSameSchool = -1, .tags_count = 13, .intentExpiresAt = -1 } };
   int64_t found = json_obj_parse(rx.json, rx.length, request_description, ARRAY_SIZE(request_description), &request);
   if (found < 0 || !(found & BIT(0)) || !request.cmd) { error_reply("invalid_json"); return; }
   if (!strcmp(request.cmd, "status")) {
     if (request.protocolVersion != 1) { error_reply("protocol_mismatch"); return; }
-    response_length = 0; append("{\"ok\":true,\"protocolVersion\":1,\"dictionaryVersion\":1,\"firmware\":\"0.1.2-zephyr\",\"serialNumber\":\"%s\",\"battery\":%u,\"appliedRevision\":%lu,\"clockReady\":%s,\"flashFault\":%s,\"radioFault\":%s}", device_serial, battery_percent(), (unsigned long)config.revision, epoch_now() ? "true" : "false", flash_fault ? "true" : "false", radio_fault ? "true" : "false");
+    response_length = 0; append("{\"ok\":true,\"protocolVersion\":1,\"dictionaryVersion\":1,\"firmware\":\"" FIRMWARE_VERSION "\",\"serialNumber\":\"%s\",\"battery\":%u,\"appliedRevision\":%lu,\"clockReady\":%s,\"flashFault\":%s,\"radioFault\":%s}", device_serial, battery_percent(), (unsigned long)config.revision, epoch_now() ? "true" : "false", flash_fault ? "true" : "false", radio_fault ? "true" : "false");
   } else if (!strcmp(request.cmd, "configure")) {
     radar_config_t candidate;
     if ((found & 0x1f) != 0x1f || !config_request(&request, &candidate)) { error_reply("invalid_configuration"); return; }
     if (settings_save_one("radar/config", &candidate, sizeof(candidate))) { flash_fault = true; error_reply("flash_write_failed"); return; }
-    config = candidate; loaded_config = true; epoch_base = request.config.time; epoch_uptime = k_uptime_get();
+    config = candidate; epoch_base = request.config.time; epoch_uptime = k_uptime_get();
+    reset_sightings();
     atomic_set(&radio_dirty, 1); response_length = 0; append("{\"ok\":true,\"appliedRevision\":%lu}", (unsigned long)config.revision);
   } else if (!strcmp(request.cmd, "encounters")) records_response(&request);
   else error_reply("unknown_command");
@@ -247,26 +342,29 @@ static void scan_received(const bt_addr_le_t *addr, int8_t rssi, uint8_t type, s
   ARG_UNUSED(addr); ARG_UNUSED(type);
   if (rssi < RADAR_MIN_RSSI) return;
   sighting_t sighting = { 0 }; bt_data_parse(data, parse_ad, &sighting.peer);
-  if (!sighting.peer.tags || !memcmp(sighting.peer.token, token, sizeof(token))) return;
+  if (!sighting.peer.tags) return;
   sighting.seen = k_uptime_get(); k_msgq_put(&peer_queue, &sighting, K_NO_WAIT);
-}
-static void add_bond_to_filter(const struct bt_bond_info *info, void *user) {
-  bool *has_bond = user;
-  if (!bt_le_filter_accept_list_add(&info->addr)) *has_bond = true;
 }
 static void update_radio(void) {
   radio_fault = false;
-  bool active = radar_is_active(&config, epoch_now());
-  if (scanning && !active) { bt_le_scan_stop(); scanning = false; }
+  bool active = settings_ready && radar_is_active(&config, epoch_now());
+  if (scanning && !active) {
+    int result = bt_le_scan_stop();
+    if (!result || result == -EALREADY) scanning = false;
+    else radio_fault = true;
+  }
   if (active && !scanning) {
     struct bt_le_scan_param scan = { .type = BT_LE_SCAN_TYPE_PASSIVE, .options = BT_LE_SCAN_OPT_NONE, .interval = 320, .window = 48 };
     if (!bt_le_scan_start(&scan, scan_received)) scanning = true;
     else radio_fault = true;
   }
   /* Keep a non-connectable matching advertisement while the one GATT link is in use. */
-  struct bt_conn *conn = get_connection(); bool connected_now = conn != NULL;
+  struct bt_conn *conn = get_connection(0); bool connected_now = conn != NULL;
   if (conn) bt_conn_unref(conn);
-  if (advertising) { bt_le_adv_stop(); advertising = false; }
+  if (advertising) {
+    if (bt_le_adv_stop()) { radio_fault = true; return; }
+    advertising = false;
+  }
   radar_encode_adv(&config, token, adv_payload);
   struct bt_data advertising_data[2] = { BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR), BT_DATA(BT_DATA_MANUFACTURER_DATA, adv_payload, sizeof(adv_payload)) };
   const struct bt_data scan_response[] = { BT_DATA(BT_DATA_UUID128_ALL, service_uuid.val, sizeof(service_uuid.val)), BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1) };
@@ -282,11 +380,18 @@ static void update_radio(void) {
     BT_DATA(BT_DATA_UUID128_ALL, service_uuid.val, sizeof(service_uuid.val)),
     BT_DATA(BT_DATA_NAME_COMPLETE, setup_name, sizeof(setup_name) - 1),
   };
-  bool bonded = false; bt_le_filter_accept_list_clear(); bt_foreach_bond(BT_ID_DEFAULT, add_bond_to_filter, &bonded);
-  bool window = k_uptime_get() < PAIRING_WINDOW_MS;
+  paired_phone_t phone = read_bond();
+  commissioning = settings_ready && !phone.present && pairing_window_open() && !connected_now;
   uint32_t options = BT_LE_ADV_OPT_SCANNABLE;
-  if (!connected_now && (window || bonded)) options |= BT_LE_ADV_OPT_CONNECTABLE;
-  if (!connected_now && !window && bonded) options |= BT_LE_ADV_OPT_FILTER_CONN;
+  if (commissioning) {
+    options |= BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_ONE_TIME;
+  } else if (settings_ready && !connected_now && phone.present) {
+    if (bt_le_filter_accept_list_clear() || bt_le_filter_accept_list_add(&phone.address)) {
+      radio_fault = true;
+    } else {
+      options |= BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_ONE_TIME | BT_LE_ADV_OPT_FILTER_CONN;
+    }
+  }
   struct bt_le_adv_param params = { .id = BT_ID_DEFAULT, .sid = 0, .secondary_max_skip = 0, .options = options, .interval_min = 400, .interval_max = 480, .peer = NULL };
   int result = bt_le_adv_start(&params, active ? advertising_data : setup_advertising,
                                active ? ARRAY_SIZE(advertising_data) : ARRAY_SIZE(setup_advertising),
@@ -294,27 +399,23 @@ static void update_radio(void) {
   if (!result) advertising = true;
   else radio_fault = true;
 }
-typedef struct { uint8_t token[8]; int64_t first; int64_t last; bool used; } dwell_t;
-static dwell_t dwell[8];
 static void process_sighting(const sighting_t *s) {
-  if (!radar_matches(&config, &s->peer, epoch_now())) return;
-  size_t slot = 0; int64_t oldest = INT64_MAX;
-  for (size_t i = 0; i < ARRAY_SIZE(dwell); i++) {
-    if (dwell[i].used && !memcmp(dwell[i].token, s->peer.token, 8)) { slot = i; oldest = -1; break; }
-    if (!dwell[i].used || dwell[i].last < oldest) { slot = i; oldest = dwell[i].used ? dwell[i].last : 0; }
-  }
-  dwell_t *entry = &dwell[slot];
-  if (oldest != -1 || s->seen - entry->last > 5000) { memcpy(entry->token, s->peer.token, 8); entry->used = true; entry->first = s->seen; }
-  entry->last = s->seen;
-  if (s->seen - entry->first < 2000) return;
+  uint32_t now = epoch_now();
+  if (!settings_ready || k_uptime_get() - s->seen > RADAR_DWELL_WINDOW_MS
+      || !memcmp(s->peer.token, token, sizeof(token))) return;
+  if (!radar_dwell_ready(&dwell, &s->peer, s->seen, radar_matches(&config, &s->peer, now))) return;
   next_store = store;
-  if (!radar_store_add(&next_store, &s->peer, epoch_now())) return;
+  if (!radar_store_add(&next_store, &s->peer, now)) return;
   if (settings_save_one("radar/store", &next_store, sizeof(next_store))) { flash_fault = true; return; }
-  store = next_store; green_until = k_uptime_get() + 300;
+  store = next_store;
+  match_feedback();
 }
 void main(void) {
   gpio = device_get_binding(DT_LABEL(DT_NODELABEL(gpio0)));
   if (gpio) { gpio_pin_configure(gpio, LED_RED, GPIO_OUTPUT_HIGH); gpio_pin_configure(gpio, LED_GREEN, GPIO_OUTPUT_HIGH); gpio_pin_configure(gpio, LED_BLUE, GPIO_OUTPUT_HIGH); }
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cob_enable), okay)
+  cob_ready = device_is_ready(cob_output.port) && !gpio_pin_configure_dt(&cob_output, GPIO_OUTPUT_INACTIVE);
+#endif
   adc = device_get_binding(DT_LABEL(DT_NODELABEL(adc)));
   if (adc) {
     struct adc_channel_cfg channel = { .gain = ADC_GAIN_1_6, .reference = ADC_REF_INTERNAL, .acquisition_time = ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40), .channel_id = 0,
@@ -327,28 +428,42 @@ void main(void) {
   radar_store_init(&store); wire_reset(&rx);
   if (!init_device_identity()) { led(LED_RED, true); return; }
   bt_conn_cb_register(&connection_callbacks);
-  if (bt_enable(NULL)) { led(LED_RED, true); return; }
+  if (bt_conn_auth_cb_register(&auth_callbacks) || bt_enable(NULL)) { led(LED_RED, true); return; }
   if (settings_subsys_init() || settings_load()) flash_fault = true;
-  if (!loaded_config) config.discovery = 0;
+  settings_ready = !flash_fault;
+  if (settings_ready) pairing_deadline = k_uptime_get() + PAIRING_WINDOW_MS;
   /* Power loss destroys the epoch. Require time sync before resuming expiring intents. */
   sys_rand_get(token, sizeof(token)); token_uptime = k_uptime_get();
-  update_radio();
-  bool was_active = false, window_closed = false;
+  bool was_active = false, window_closed = !pairing_window_open();
+  int64_t radio_retry_at = 0;
   for (;;) {
     rx_frame_t frame;
     if (!k_msgq_get(&rx_queue, &frame, K_MSEC(20))) {
-      int result = wire_accept(&rx, frame.data, frame.length, k_uptime_get_32());
-      if (result == 1) { uint16_t id = rx.id; handle_request(); send_response(id); wire_reset(&rx); }
+      struct bt_conn *conn = get_connection(frame.session);
+      if (conn) {
+        int result = wire_accept(&rx, frame.session, frame.data, frame.length, k_uptime_get_32());
+        if (result == 1) { uint16_t id = rx.id; handle_request(); send_response(conn, id); wire_reset(&rx); }
+        bt_conn_unref(conn);
+      }
     }
     sighting_t sighting;
     while (!k_msgq_get(&peer_queue, &sighting, K_NO_WAIT)) process_sighting(&sighting);
-    bool active = radar_is_active(&config, epoch_now());
-    if (was_active != active) { was_active = active; atomic_set(&radio_dirty, 1); }
-    if (!window_closed && k_uptime_get() >= PAIRING_WINDOW_MS) { window_closed = true; atomic_set(&radio_dirty, 1); }
-    if (k_uptime_get() - token_uptime >= TOKEN_ROTATION_MS) { sys_rand_get(token, sizeof(token)); token_uptime = k_uptime_get(); atomic_set(&radio_dirty, 1); }
-    if (atomic_cas(&radio_dirty, 1, 0)) update_radio();
-    led(LED_GREEN, k_uptime_get() < green_until);
-    led(LED_BLUE, !window_closed && (k_uptime_get() % 4000 < 25));
-    led(LED_RED, (flash_fault || radio_fault) && (k_uptime_get() % 4000 < 25));
+    int64_t now = k_uptime_get();
+    bool active = settings_ready && radar_is_active(&config, epoch_now());
+    if (was_active != active) {
+      was_active = active;
+      if (!active) reset_sightings();
+      atomic_set(&radio_dirty, 1);
+    }
+    if (!window_closed && !pairing_window_open()) { window_closed = true; atomic_set(&radio_dirty, 1); }
+    if (active && now - token_uptime >= TOKEN_ROTATION_MS) {
+      sys_rand_get(token, sizeof(token)); token_uptime = now; atomic_set(&radio_dirty, 1);
+    }
+    if (atomic_cas(&radio_dirty, 1, 0) || (radio_fault && now >= radio_retry_at)) {
+      update_radio();
+      radio_retry_at = k_uptime_get() + RADIO_RETRY_MS;
+    }
+    led(LED_BLUE, commissioning && !window_closed && (now % 4000 < 25));
+    led(LED_RED, (flash_fault || radio_fault) && (now % 4000 < 25));
   }
 }
