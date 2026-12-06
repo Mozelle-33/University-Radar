@@ -557,3 +557,21 @@ manifest are archived locally. No board was available during this pass.
 SWD programming and read-back, phone pairing, the two-board real-clock and
 Flash sequence, and the COB load and pulse measurements still need bench
 acceptance. See [the acceptance checklist](联调与验收.md).
+
+## No-COB card flash and startup, 6 December 2026
+
+The owner confirmed the attached board was the new no-COB card. SWD
+identified a 512 KiB nRF52832-QFAA AAE1. A verified backup preceded the
+standard v0.1.3 upgrade. All 159,356 application bytes matched on
+read-back. Programming touched the first 39 Flash pages. Flash from
+`0x27000` onwards, UICR and FICR matched the original snapshot before launch,
+and UICR matched again after boot.
+
+The core was running and reported clear storage and radio fault flags.
+Windows found the expected short name and v1 service UUID. The first
+pairing window opened, then the card continued with a non-connectable
+advertisement after the window closed. The NVS area was blank before the
+upgrade. The first boot created only the GATT database hash. The allocation
+checksums were valid and the phone bond slot was empty. Phone pairing and
+sync and the two-card encounter sequence remain pending. See the
+[hardware record](HARDWARE_BRINGUP.md).
