@@ -575,3 +575,18 @@ upgrade. The first boot created only the GATT database hash. The allocation
 checksums were valid and the phone bond slot was empty. Phone pairing and
 sync and the two-card encounter sequence remain pending. See the
 [hardware record](HARDWARE_BRINGUP.md).
+
+### Windows bonding and encrypted GATT
+
+Edge reported a connection failure after device selection. On the same PC,
+Bleak's pre-discovery pairing connected to the standard v0.1.3 image and
+found the v1 GATT service. The encrypted notification returned the expected
+firmware version and a hardware-verified serial match. An NVS allocation
+check found one bond after pairing and zero before it. A separate Windows
+connection reused that bond and returned the same encrypted status without a
+reset or another pairing request. Discovery was paused and the clock still
+awaited configuration sync.
+
+The stock firmware was restored after the comparison builds. A complete
+read-back matched the pre-experiment Flash, UICR and FICR snapshots before the
+successful pairing run.
