@@ -590,3 +590,18 @@ awaited configuration sync.
 The stock firmware was restored after the comparison builds. A complete
 read-back matched the pre-experiment Flash, UICR and FICR snapshots before the
 successful pairing run.
+
+### Edge sync on the no-COB card
+
+Edge listed the bonded card, but the site initially reported a connection
+error and later stalled while waiting for the card. A same-origin diagnostic
+used Web Bluetooth directly and twice verified service discovery, encrypted
+notifications and the v1 status response. After returning to the main
+application and selecting the same bonded card, the device panel displayed
+firmware v0.1.3 and the expected card name. The exact cause of the intermittent
+failure remains undetermined.
+
+The main application received both the configuration acknowledgement and
+the encounter sync response. A read-only SWD check confirmed configuration
+revision 1 and a synchronized clock. Discovery was paused, with clear
+storage and radio fault flags.
