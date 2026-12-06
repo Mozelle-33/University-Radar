@@ -361,3 +361,36 @@ HTTP-01 renewal requires port 80. Existing 443 and other listeners were not
 reconfigured, and the existing x-ui and xray-clash services retained their
 original running process IDs immediately after launch. This does not prove
 long-term performance, mobile native BLE, iOS build or real-user messaging.
+
+## Onboard USB debugging requirements, 6 December 2026
+
+Selected the WCH **CH552G** (SOP-16, catalog C111292) as the onboard debug
+controller for a new card revision. It replaces the CH340N on that revision.
+The nRF52832-QFAA remains the BLE application processor. The goal is to bring
+up both blank chips from a Windows PC through the card's USB-C port.
+
+| Requirement | Acceptance |
+| --- | --- |
+| First write over USB | With the battery removed and the system switch on, enter the CH552G USB ISP mode and install the CH552-DAPLink firmware. After replugging, Windows sees CMSIS-DAP HID and a virtual COM port. |
+| nRF52832 bring-up | Over onboard SWD, OpenOCD identifies the nRF52832, writes and verifies the correct application image, and GDB can halt and hit a breakpoint. The same port supports reprogramming when the nRF52832 application fails to start. |
+| Serial logging | Bridge the existing nRF52832 TX/RX signals on P0.06/P0.08. A debug firmware build emits a known log line on the virtual COM port. |
+| Recovery and service | Provide an accessible CH552G ISP entry and retain nRF52832 SWD service pads. Test CH552G ISP entry after the probe firmware has already been installed. |
+| Power | Route the probe from a USB-derived 3.3 V supply and keep the target I/O at 3.3 V. Verify the probe and target can start without a battery. With USB unplugged and the card on battery, measure idle current and check the unpowered probe rail for backfeed through SWD or UART. |
+
+Use the CH552G hardware pinout and the selected reference firmware's pin map
+together. The probe's USB data pair, ISP entry and power pins follow the WCH
+reference. Keep the standby behavior of the battery-powered card as an
+acceptance item. Keep the existing application Flash and NVS layout with NVS
+starting at `0x7A000`.
+[WCH CH552 documentation](https://www.wch.cn/products/CH552.html)
+[CH552-DAPLink reference](https://github.com/wagiminator/CH552-DAPLink)
+
+The hardware baseline is the 85.60 × 53.98 mm card, with two layers, 1.2 mm
+finished thickness, 1 oz outer copper and no controlled impedance. Preserve the
+card outline and cutouts, the Q1 charge/power path and the BLE inverted-F antenna
+with the existing π matching population. The independent 5 V COB version retains
+its 500 mA design target. The first PCB variant to receive the onboard debugger
+and whether to port it to the other variant are open decisions.
+
+This entry records requirements and part selection. The schematic, routing,
+DRC and hardware checks for this revision are pending.
