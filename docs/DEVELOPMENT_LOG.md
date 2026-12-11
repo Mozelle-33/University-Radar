@@ -701,3 +701,11 @@ tone completion counts were one with the switch on and zero with it off.
 The default buzzer settings and the off position were restored after
 testing. All three ARM builds, the C core, the protocol dictionary check
 and nine host tests passed.
+
+Card 1 was updated to the same verified `0.1.4-zephyr-usb` image. The
+initial Flash backup was interrupted, and a second read at 100 kHz
+completed it with a matching 4 KiB overlap. The 167,380-byte application
+and padding matched on segmented read-back. Flash beyond the 41
+application pages, UICR and FICR matched the backup. COM10 and COM7
+reported the same firmware version after reboot. One USB-triggered
+buzzer pulse completed on card 1, and both match-tone switches were off.
