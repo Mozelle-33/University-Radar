@@ -9,11 +9,11 @@ import struct
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+FIRMWARE_BUILDS = {'standard': 'nrf52832', 'card-cob': 'nrf52832-cob', 'usb-debug': 'nrf52832-usb-debug'}
 
 
 def verify(variant='standard'):
-    build = 'nrf52832-cob' if variant == 'card-cob' else 'nrf52832'
-    image = ROOT / 'firmware/build' / build / 'zephyr/zephyr.hex'
+    image = ROOT / 'firmware/build' / FIRMWARE_BUILDS[variant] / 'zephyr/zephyr.hex'
     binary = image.with_suffix('.bin')
     memory, base, eof, records = {}, 0, False, 0
     for line in image.read_text(encoding='ascii').splitlines():
@@ -41,11 +41,23 @@ def verify(variant='standard'):
     assert (reset & ~1) in memory, 'Reset vector outside firmware'
     expected = bytes(memory.get(i, 255) for i in range(max(memory) + 1))
     assert binary.read_bytes() == expected, 'BIN differs from HEX'
-    config = image.with_name('.config').read_text()
-    for setting in ['CONFIG_FLASH_SIZE=512', 'CONFIG_FLASH_LOAD_OFFSET=0x0',
-                    'CONFIG_FLASH_LOAD_SIZE=0x7a000', 'CONFIG_NVS=y', 'CONFIG_BT_SETTINGS=y']:
+    config = set(image.with_name('.config').read_text().splitlines())
+    required = ['CONFIG_FLASH_SIZE=512', 'CONFIG_FLASH_LOAD_OFFSET=0x0',
+                'CONFIG_FLASH_LOAD_SIZE=0x7a000', 'CONFIG_NVS=y', 'CONFIG_BT_SETTINGS=y', 'CONFIG_BT_PERIPHERAL=y']
+    if variant == 'usb-debug':
+        required.extend(['CONFIG_SERIAL=y', 'CONFIG_UART_0_INTERRUPT_DRIVEN=y', 'CONFIG_BT_OBSERVER=y'])
+        assert 'CONFIG_GPIO_AS_PINRESET=y' not in config, 'USB debug must preserve UICR reset configuration'
+    else:
+        assert 'CONFIG_SERIAL=y' not in config, 'Production UART must stay disabled'
+    for setting in required:
         assert setting in config, f'Missing {setting}'
     dts = image.with_name('zephyr.dts').read_text(encoding='utf-8')
+    if variant == 'usb-debug':
+        uart = re.search(r'\buart0:\s+[^{}]*\{([^{}]*)\}', dts)
+        assert uart and re.search(r'\bstatus\s*=\s*"okay"', uart[1]), 'Debug UART is disabled'
+        pins = re.findall(r'(tx-pin|rx-pin|current-speed)\s*=\s*<\s*(0x[\da-fA-F]+|\d+)\s*>', uart[1])
+        assert {key: int(value, 0) for key, value in pins} == {'tx-pin': 6, 'rx-pin': 8, 'current-speed': 115200}
+        assert 'hw-flow-control' not in uart[1], 'CH340N uses TX/RX alone'
     cob = re.search(r'cob_enable:\s+cob-enable\s*\{([^}]*)\}', dts)
     assert bool(cob) == (variant == 'card-cob'), 'Wrong COB board overlay'
     if cob:
@@ -77,7 +89,7 @@ def verify(variant='standard'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path)
-    parser.add_argument('--variant', choices=('standard', 'card-cob'), default='standard')
+    parser.add_argument('--variant', choices=FIRMWARE_BUILDS, default='standard')
     args = parser.parse_args()
     result = verify(args.variant)
     text = json.dumps(result, indent=2)

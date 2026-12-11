@@ -1,5 +1,6 @@
 # PlatformIO installs the pinned Zephyr SDK's additional Python requirements.
 platformio==6.2.0
+pyserial==3.5
 PyYAML==6.0.3
 pykwalify==1.8.0
 setuptools==80.9.0

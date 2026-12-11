@@ -605,3 +605,39 @@ The main application received both the configuration acknowledgement and
 the encounter sync response. A read-only SWD check confirmed configuration
 revision 1 and a synchronized clock. Discovery was paused, with clear
 storage and radio fault flags.
+
+## USB management and radio bench mode, 11 December 2026
+
+Added a `usb-debug` image for the CH340N-equipped no-COB card. It uses
+interrupt-driven UART on P0.06 and P0.08 at 115200, 8N1. The USB client
+shares the BLE configuration, clock, status and encounter handlers. USB
+also provides configuration read-back, discovery control and diagnostics.
+
+The two-card tool uses distinct serial numbers and fresh peer tokens. One
+test requires exactly one verified record and green LED GPIO trigger on
+each card. The different-tag case requires reception on both cards and
+zero records or triggers. The marked test advertisements use the same
+radio intervals and matching logic, with test records in RAM and a
+bounded lifetime.
+
+COM7 was verified on the newer no-COB card. The first SWD attempt was
+interrupted, and segmented read-back after reconnecting the probe
+confirmed the preliminary application. The async UART prototype received
+commands without returning bytes to the PC. The interrupt-driven build
+passed a complete 41-page application read-back at 240 kHz. The remaining
+Flash, UICR and FICR matched the pre-test backup. USB status, configuration
+read and acknowledgement, clock, discovery-off, pagination and diagnostic
+commands passed on the actual card. Configuration revision 2 kept the
+existing profile and discovery stayed paused.
+
+With a temporary Windows BLE test peer, the physical card completed both
+radio checks. Matching tags produced one RAM record and one green LED
+GPIO trigger. Different tags produced zero records and triggers while the
+card continued to receive the expected test advertisements. Profile
+read-back matched after each run. The two-physical-card run remains pending.
+
+The standard, card-cob and usb-debug ARM builds passed image verification.
+The C core suite, protocol dictionary check and seven USB host tests passed.
+After a GATT database cache mismatch, a standard Database Hash read let
+the existing Windows bond reconnect and retrieve encrypted v1 status
+with the expected serial number and synchronized clock.

@@ -19,6 +19,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = Path(os.environ.get('PLATFORMIO_CORE_DIR', Path.home() / '.platformio')) / 'packages'
+BUILD_NAMES = {'standard': 'nrf52832', 'card-cob': 'nrf52832-cob', 'usb-debug': 'nrf52832-usb-debug'}
 
 
 def tool(name, version, executable):
@@ -77,13 +78,15 @@ def run(command, env, log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--variant', default='standard', choices=('standard', 'card-cob'),
-                        help='standard: original and no-COB boards; card-cob: 5 V COB Rev A only')
+    parser.add_argument('--variant', default='standard', choices=BUILD_NAMES,
+                        help='standard: original and no-COB; card-cob: 5 V COB; usb-debug: CH340N bench test')
     args = parser.parse_args()
-    build = ROOT / 'build' / ('nrf52832-cob' if args.variant == 'card-cob' else 'nrf52832')
+    build = ROOT / 'build' / BUILD_NAMES[args.variant]
     overlays = [ROOT / 'boards/radar.overlay']
     if args.variant == 'card-cob':
         overlays.append(ROOT / 'boards/radar_cob.overlay')
+    if args.variant == 'usb-debug':
+        overlays.append(ROOT / 'boards/radar_usb_debug.overlay')
     sdk = tool('framework-zephyr', '2.20701.220422', 'west.yml')
     compiler = tool('toolchain-gccarmnoneeabi', '1.80201.181220', 'bin/arm-none-eabi-gcc.exe')
     cmake = tool('tool-cmake', '3.21.3', 'bin/cmake.exe') / 'bin/cmake.exe'
@@ -99,6 +102,8 @@ def main():
         run([cmake, '-GNinja', '-S', ROOT / 'zephyr', '-B', build,
              '-DBOARD=nrf52dk_nrf52832', f'-DPYTHON_EXECUTABLE={sys.executable}', f'-DPython3_EXECUTABLE={sys.executable}',
              f'-DCMAKE_MAKE_PROGRAM={ninja.as_posix()}', f'-DDTC={dtc.as_posix()}',
+             f'-DCONF_FILE={(ROOT / "zephyr/prj.conf").as_posix()}',
+             '-DRADAR_USB_DEBUG=' + ('ON' if args.variant == 'usb-debug' else 'OFF'),
              '-DDTC_OVERLAY_FILE=' + ';'.join(p.as_posix() for p in overlays),
              '-DZEPHYR_MODULES=' + ';'.join(p.as_posix() for p in modules)], env, log)
         run([ninja, '-C', build, '-j', '4'], env, log)
