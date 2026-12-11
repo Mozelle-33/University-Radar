@@ -634,7 +634,7 @@ With a temporary Windows BLE test peer, the physical card completed both
 radio checks. Matching tags produced one RAM record and one green LED
 GPIO trigger. Different tags produced zero records and triggers while the
 card continued to receive the expected test advertisements. Profile
-read-back matched after each run. The two-physical-card run remains pending.
+read-back matched after each run.
 
 The standard, card-cob and usb-debug ARM builds passed image verification.
 The C core suite, protocol dictionary check and seven USB host tests passed.
@@ -654,3 +654,18 @@ acquired only the standard GATT database hash at startup.
 The running application and COM7 returned the same serial number, which
 matched an independent derivation from this card's factory identity.
 The two serials differed. Windows exposed one COM port during this check.
+
+### Two physical cards tested over USB
+
+After the second card's power switch was turned on, the PC identified
+card 1 on COM10 and card 2 on COM7 by their firmware serials. Both cards
+ran `0.1.3-zephyr-usb` on USB power with the ST-LINK disconnected. The
+USB tool controlled two 25-second rounds while the cards exchanged
+real BLE advertisements.
+
+In the same-tag round, the two cards received 7 and 14 peer advertisements
+and each created one verified RAM record and one green LED GPIO trigger.
+In the different-tag round, the cards received 14 and 15 advertisements
+and produced zero records and triggers. Both cards exited bench mode.
+Profile values and revisions matched the pre-test snapshots, and the
+final diagnostics showed clear radio and storage fault flags.
