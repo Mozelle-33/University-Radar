@@ -641,3 +641,16 @@ The C core suite, protocol dictionary check and seven USB host tests passed.
 After a GATT database cache mismatch, a standard Database Hash read let
 the existing Windows bond reconnect and retrieve encrypted v1 status
 with the expected serial number and synchronized clock.
+
+### Second card programming and serial verification
+
+The operator attached the second nRF52832-QFAA AAE0 card. Its factory
+identity differed from the first USB management card. The verified
+backup preceded programming of the same 165,692-byte USB management
+image. A complete read-back matched the image and its page padding, and
+the remaining Flash, UICR and FICR matched the backup. The blank NVS
+acquired only the standard GATT database hash at startup.
+
+The running application and COM7 returned the same serial number, which
+matched an independent derivation from this card's factory identity.
+The two serials differed. Windows exposed one COM port during this check.
