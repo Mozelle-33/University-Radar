@@ -681,3 +681,23 @@ PWM control run completed.
 At 4 kHz and 12.5 percent duty, both 100 ms bursts completed and stopped.
 The operator heard both tones. The temporary register settings were restored
 and both USB serial ports returned their application status afterwards.
+
+### USB buzzer controls
+
+Both cards produced audible tones in the temporary SWD check at 4 kHz,
+12.5 percent duty and 100 ms. USB firmware v0.1.4 adds independent tone
+and stop commands, saved frequency, duration and duty-cycle settings,
+and a separate match-tone switch. The default match-tone setting is off.
+
+The 167,380-byte image was programmed and read back on card 2. All data
+beyond the 41 application pages, UICR and FICR matched the backup. COM7
+accepted 4100 Hz, 300 ms and 10.5 percent duty. The operator heard the
+USB-triggered tone. Early stop was verified and the settings survived a
+reset. The firmware rejected an out-of-range frequency.
+
+Two same-tag rounds confirmed the match-tone switch on card 2. Each
+round produced one encounter record and one green GPIO trigger. The
+tone completion counts were one with the switch on and zero with it off.
+The default buzzer settings and the off position were restored after
+testing. All three ARM builds, the C core, the protocol dictionary check
+and nine host tests passed.

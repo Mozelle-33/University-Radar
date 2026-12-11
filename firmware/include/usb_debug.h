@@ -16,7 +16,7 @@ typedef struct {
   radar_dwell_t dwell;
   radar_store_t records;
   uint8_t token[8], expected_peer[8];
-  uint32_t epoch, received, led_triggers;
+  uint32_t epoch, received, led_triggers, buzzer_triggers;
   int64_t started, deadline;
   int8_t last_rssi;
   bool running, radio_fault;

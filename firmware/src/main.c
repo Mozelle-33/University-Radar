@@ -25,6 +25,7 @@
 #include "radar_device.h"
 #include "wire.h"
 #ifdef RADAR_USB_DEBUG
+#include "radar_buzzer.h"
 #include "usb_debug.h"
 #endif
 
@@ -32,7 +33,7 @@
 #define LED_GREEN 26
 #define LED_BLUE 27
 #ifdef RADAR_USB_DEBUG
-#define FIRMWARE_VERSION "0.1.3-zephyr-usb"
+#define FIRMWARE_VERSION "0.1.4-zephyr-usb"
 #else
 #define FIRMWARE_VERSION "0.1.3-zephyr"
 #endif
@@ -115,6 +116,11 @@ static bool match_feedback(void) {
     k_timer_start(&match_timer, K_MSEC(RADAR_MATCH_LED_MS), K_NO_WAIT);
   }
   irq_unlock(key);
+#ifdef RADAR_USB_DEBUG
+  if (triggered && radar_buzzer_config()->on_match && radar_buzzer_start() && usb_bench.running) {
+    usb_bench.buzzer_triggers++;
+  }
+#endif
   return triggered;
 }
 
@@ -276,7 +282,8 @@ struct json_request {
   int32_t limit;
 #ifdef RADAR_USB_DEBUG
   int32_t id, epoch, seconds, tags;
-  int8_t enabled;
+  int32_t frequencyHz, durationMs, dutyPermille;
+  int8_t enabled, onMatch;
   char *token, *peer;
 #endif
 };
@@ -296,6 +303,10 @@ static const struct json_obj_descr request_description[] = {
   JSON_OBJ_DESCR_PRIM(struct json_request, enabled, JSON_TOK_TRUE),
   JSON_OBJ_DESCR_PRIM(struct json_request, token, JSON_TOK_STRING),
   JSON_OBJ_DESCR_PRIM(struct json_request, peer, JSON_TOK_STRING),
+  JSON_OBJ_DESCR_PRIM(struct json_request, frequencyHz, JSON_TOK_NUMBER),
+  JSON_OBJ_DESCR_PRIM(struct json_request, durationMs, JSON_TOK_NUMBER),
+  JSON_OBJ_DESCR_PRIM(struct json_request, dutyPermille, JSON_TOK_NUMBER),
+  JSON_OBJ_DESCR_PRIM(struct json_request, onMatch, JSON_TOK_TRUE),
 #endif
 };
 static bool config_request(struct json_request *request, radar_config_t *candidate) {
@@ -391,11 +402,12 @@ static void usb_bench_response(void) {
   append("{\"ok\":true,\"firmware\":\"" FIRMWARE_VERSION "\",\"serialNumber\":\"%s\","
          "\"radioReady\":%s,\"running\":%s,\"radioError\":%d,\"ledReady\":%s,"
          "\"received\":%lu,\"lastRssi\":%d,\"records\":%u,\"recordPeer\":\"%s\","
-         "\"recordTime\":%lu,\"ledTriggers\":%lu}",
+         "\"recordTime\":%lu,\"ledTriggers\":%lu,\"buzzerTriggers\":%lu,\"buzzerOnMatch\":%s}",
          device_serial, radio_initialized && settings_ready ? "true" : "false",
          usb_bench.running ? "true" : "false", radio_fault || usb_bench.radio_fault ? 1 : 0, green_ready ? "true" : "false",
          (unsigned long)usb_bench.received, usb_bench.last_rssi, records->count, peer,
-         (unsigned long)timestamp, (unsigned long)usb_bench.led_triggers);
+         (unsigned long)timestamp, (unsigned long)usb_bench.led_triggers,
+         (unsigned long)usb_bench.buzzer_triggers, radar_buzzer_config()->on_match ? "true" : "false");
 }
 static void usb_config_response(void) {
   response_length = 0;
@@ -407,6 +419,16 @@ static void usb_config_response(void) {
               (unsigned long)config.expires_at, (unsigned long)epoch_now())
       || !append_tags(config.tags)) return;
   append("}}");
+}
+static void usb_buzzer_response(void) {
+  const struct radar_buzzer_config *buzzer = radar_buzzer_config();
+  struct radar_buzzer_status state = radar_buzzer_status();
+  response_length = 0;
+  append("{\"ok\":true,\"frequencyHz\":%lu,\"durationMs\":%lu,\"dutyPermille\":%lu,"
+         "\"onMatch\":%s,\"active\":%s}",
+         (unsigned long)buzzer->frequency_hz, (unsigned long)buzzer->duration_ms,
+         (unsigned long)buzzer->duty_permille, buzzer->on_match ? "true" : "false",
+         state.active ? "true" : "false");
 }
 static void handle_usb_command(const struct json_request *request) {
   if (!strcmp(request->cmd, "getConfiguration")) {
@@ -428,13 +450,38 @@ static void handle_usb_command(const struct json_request *request) {
     }
     if (candidate.discovery != config.discovery && candidate.revision < INT32_MAX) candidate.revision++;
     if (save_config(&candidate)) refresh_discovery();
+  } else if (!strcmp(request->cmd, "getBuzzer")) {
+    usb_buzzer_response();
+  } else if (!strcmp(request->cmd, "configureBuzzer")) {
+    if (bench_running()) { error_reply("test_busy"); return; }
+    if (!settings_ready) { error_reply("settings_unavailable"); return; }
+    const struct radar_buzzer_config candidate = {
+      .frequency_hz = request->frequencyHz, .duration_ms = request->durationMs,
+      .duty_permille = request->dutyPermille, .on_match = request->onMatch,
+    };
+    int result = radar_buzzer_configure(&candidate);
+    if (!result) usb_buzzer_response();
+    else if (result == -EINVAL) error_reply("invalid_buzzer_configuration");
+    else if (result == -EBUSY) error_reply("buzzer_busy");
+    else { flash_fault = true; error_reply("flash_write_failed"); }
+  } else if (!strcmp(request->cmd, "buzzer")) {
+    if (!radar_buzzer_status().ready) { error_reply("buzzer_unavailable"); return; }
+    if (bench_running() || !radar_buzzer_start()) { error_reply("buzzer_busy"); return; }
+    usb_buzzer_response();
+  } else if (!strcmp(request->cmd, "stopBuzzer")) {
+    radar_buzzer_stop();
+    usb_buzzer_response();
   } else if (!strcmp(request->cmd, "diagnostics")) {
+    struct radar_buzzer_status buzzer = radar_buzzer_status();
     response_length = 0;
     append("{\"ok\":true,\"scanning\":%s,\"advertising\":%s,\"settingsReady\":%s,"
-           "\"radioFault\":%s,\"flashFault\":%s,\"testRunning\":%s,\"encounterCount\":%u}",
+           "\"radioFault\":%s,\"flashFault\":%s,\"testRunning\":%s,\"encounterCount\":%u,"
+           "\"buzzerReady\":%s,\"buzzerActive\":%s,\"buzzerFault\":%s,\"buzzerCompleted\":%lu}",
            scanning ? "true" : "false", advertising ? "true" : "false", settings_ready ? "true" : "false",
            radio_fault ? "true" : "false", flash_fault ? "true" : "false",
-           bench_running() ? "true" : "false", store.count);
+           bench_running() ? "true" : "false", store.count, buzzer.ready ? "true" : "false",
+           buzzer.active ? "true" : "false", buzzer.fault ? "true" : "false",
+           (unsigned long)buzzer.completed);
   } else if (!strcmp(request->cmd, "benchStatus")) {
     usb_bench_response();
   } else if (!strcmp(request->cmd, "start")) {
@@ -457,7 +504,7 @@ static int32_t handle_request(char *body, size_t length, bool via_usb) {
   struct json_request request = { .config = { .discovery = -1, .requireSameSchool = -1, .tags_count = 13, .intentExpiresAt = -1 } };
   int32_t id = 0;
 #ifdef RADAR_USB_DEBUG
-  request.enabled = -1;
+  request.enabled = request.onMatch = -1;
 #endif
   int64_t found = json_obj_parse(body, length, request_description, ARRAY_SIZE(request_description), &request);
 #ifdef RADAR_USB_DEBUG
@@ -598,6 +645,7 @@ void main(void) {
 #endif
   }
 #ifdef RADAR_USB_DEBUG
+  radar_buzzer_init(gpio);
   usb_ready = usb_debug_open();
 #endif
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(cob_enable), okay)
@@ -627,6 +675,9 @@ void main(void) {
 #endif
   }
   if (settings_subsys_init() || (radio_initialized ? settings_load() : settings_load_subtree("radar"))) flash_fault = true;
+#ifdef RADAR_USB_DEBUG
+  if (!radio_initialized && !flash_fault && settings_load_subtree("buzzer")) flash_fault = true;
+#endif
   settings_ready = !flash_fault;
   if (settings_ready) pairing_deadline = k_uptime_get() + PAIRING_WINDOW_MS;
   /* Power loss destroys the epoch. Require time sync before resuming expiring intents. */
@@ -634,6 +685,9 @@ void main(void) {
   bool was_active = false, window_closed = !pairing_window_open();
   int64_t radio_retry_at = 0;
   for (;;) {
+#ifdef RADAR_USB_DEBUG
+    radar_buzzer_poll();
+#endif
     rx_frame_t frame;
     if (!k_msgq_get(&rx_queue, &frame, K_MSEC(20))) {
       struct bt_conn *conn = get_connection(frame.session);

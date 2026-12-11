@@ -5,7 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from firmware.tools.usb_match_test import Board, PROTOCOL, configure, read_encounters, test_cards as run_card_test
+from firmware.tools.usb_match_test import (
+    Board, PROTOCOL, configure, configure_buzzer, duty_permille, read_encounters, test_cards as run_card_test,
+)
 
 
 class TestSerial:
@@ -35,6 +37,8 @@ class SimulatedCard:
         self.loses_start_ack = loses_start_ack
         self.started = None
         self.stopped = False
+        self.buzzer_triggers = None
+        self.buzzer_on_match = True
 
     def request(self, command, **args):
         if command == "start":
@@ -46,13 +50,17 @@ class SimulatedCard:
             assert args["token"] == self.started["token"]
             self.stopped = True
         match = bool(self.started and self.receives and self.matches)
-        return {
+        response = {
             "port": self.port, "serialNumber": self.serial_number, "radioReady": True,
             "ledReady": True, "radioError": 0, "running": False,
             "received": 8 if self.started and self.receives else 0,
             "records": int(match), "recordPeer": self.started["peer"] if match else "",
             "recordTime": self.started["epoch"] + 2 if match else 0, "ledTriggers": int(match),
         }
+        if self.buzzer_triggers is not None:
+            response["buzzerTriggers"] = self.buzzer_triggers
+            response["buzzerOnMatch"] = self.buzzer_on_match
+        return response
 
 
 class UsbMatchTests(unittest.TestCase):
@@ -79,6 +87,27 @@ class UsbMatchTests(unittest.TestCase):
         self.assertNotEqual(a.started["tags"], b.started["tags"])
         b.receives = False
         self.assertFalse(run_card_test([a, b], 5, different_tags=True)["passed"])
+
+    def test_checks_buzzer_triggers_when_a_card_reports_them(self):
+        a, b = SimulatedCard("COM7", "A"), SimulatedCard("COM8", "B")
+        b.buzzer_triggers = 1
+        self.assertTrue(run_card_test([a, b], 5)["passed"])
+        b.buzzer_triggers = 0
+        self.assertFalse(run_card_test([a, b], 5)["passed"])
+        b.buzzer_on_match = False
+        self.assertTrue(run_card_test([a, b], 5)["passed"])
+        a.matches = b.matches = False
+        self.assertTrue(run_card_test([a, b], 5, different_tags=True)["passed"])
+        b.buzzer_triggers = 1
+        self.assertFalse(run_card_test([a, b], 5, different_tags=True)["passed"])
+
+    def test_buzzer_configuration_keeps_fields_not_selected(self):
+        board = Mock(port="COM7")
+        initial = {"frequencyHz": 4000, "durationMs": 100, "dutyPermille": 125, "onMatch": False}
+        changed = {**initial, "frequencyHz": 4100, "dutyPermille": duty_permille("10.5")}
+        board.request.side_effect = (initial, changed)
+        self.assertEqual(configure_buzzer(board, 4100, None, 105, None), changed)
+        board.request.assert_called_with("configureBuzzer", **changed)
 
     def test_same_card_is_rejected_before_any_test_starts(self):
         a, b = SimulatedCard("COM7", "A"), SimulatedCard("COM8", "A")

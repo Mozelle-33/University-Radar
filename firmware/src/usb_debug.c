@@ -84,7 +84,7 @@ const char *usb_bench_start(usb_bench_t *bench, int32_t epoch, int32_t seconds, 
     .tags = tags, .school = 1, .min_shared = 1, .require_school = 1, .discovery = 1 };
   radar_store_init(&bench->records);
   radar_dwell_reset(&bench->dwell);
-  bench->received = bench->led_triggers = 0;
+  bench->received = bench->led_triggers = bench->buzzer_triggers = 0;
   bench->radio_fault = false;
   bench->last_rssi = -127;
   bench->started = k_uptime_get();

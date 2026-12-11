@@ -1,4 +1,4 @@
-# nRF52832 固件 v0.1.3
+# nRF52832 固件
 
 目标为 NRF52832-QFAA（512KB Flash / 64KB RAM）裸 IC 自制板。使用 PlatformIO Nordic nRF52 10.12.0 中固定的 Zephyr 2.7.1 工具链，以取得可复现的首轮验证环境。后续量产应单独规划受维护 SDK 的迁移、依赖与安全审查。
 
@@ -18,8 +18,9 @@
 | 内部DC/DC | DCC / DEC4外围 | 启用；上电前核对电感与去耦连接 |
 | USB-C | 供电；无 COB 卡片另有 CH340N | 固件通过 SWD 烧录，`usb-debug` 启用 UART |
 | 5 V COB 使能 | P0.02 | 仅 `card-cob` 镜像配置；默认低电平，记录保存成功后请求 300 ms 高电平，启动间隔至少 1 秒 |
+| 无 COB 卡片蜂鸣器 | P0.13 | `usb-debug` 的 PWM0 驱动，默认 4 kHz、12.5% 占空比、100 ms |
 
-电池百分比按 3.3–4.2 V 线性估计。此版的交互提示使用三色状态灯和可选 COB 使能。卡片的 WS2812、六个蓝色装饰灯、蜂鸣器和新增按键单独留给板上验证与交互设计。
+电池百分比按 3.3–4.2 V 线性估计。卡片的 WS2812、六个蓝色装饰灯和新增按键单独留给板上验证与交互设计。
 
 ## 构建
 
@@ -61,6 +62,10 @@ python ..\scripts\generate_protocol.py --check
 .\.venv\Scripts\python.exe tools/usb_match_test.py discover COM7 off
 .\.venv\Scripts\python.exe tools/usb_match_test.py encounters COM7
 .\.venv\Scripts\python.exe tools/usb_match_test.py diagnostics COM7
+.\.venv\Scripts\python.exe tools/usb_match_test.py buzzer-config COM7
+.\.venv\Scripts\python.exe tools/usb_match_test.py buzzer-config COM7 --frequency 4100 --duration 120 --duty 10
+.\.venv\Scripts\python.exe tools/usb_match_test.py buzzer COM7
+.\.venv\Scripts\python.exe tools/usb_match_test.py buzzer-stop COM7
 .\.venv\Scripts\python.exe tools/usb_match_test.py probe COM7 COM8
 .\.venv\Scripts\python.exe tools/usb_match_test.py test COM7 COM8
 .\.venv\Scripts\python.exe tools/usb_match_test.py test COM7 COM8 --different-tags
@@ -69,6 +74,8 @@ python ..\scripts\generate_protocol.py --check
 换成 Windows 实际显示的端口。`probe` 读取序列号、固件、电量、校时和故障状态。`config` 可导出含 `config` 字段的 JSON，编辑后交给 `configure`，工具以电脑当前时间校时并检查设备确认的版本。`discover COM7 on` 使用已同步且有效的配置。`encounters` 自动分页，并可用 `--after` 从指定游标继续。`diagnostics` 显示当前扫描、广播、存储和测试状态。USB 与蓝牙调用同一套存储和匹配逻辑。
 
 默认测试持续 25 秒，使用 `--seconds` 可设为 5–120 秒。程序核对两张卡的序列号，为每次测试生成两个临时对端令牌，通过两路串口输出各卡收到的广播数、RSSI、相遇记录和绿灯 GPIO 触发次数。匹配组要求双方各有一条对应记录。异标签组要求双方均收到对端广播，且相遇记录和绿灯触发均为零。
+
+`0.1.4-zephyr-usb` 的 `buzzer-config` 可读取或保存 3800–4200 Hz、20–500 ms 和 1%–12.5% 占空比。配置保存到独立的 NVS 条目。用 `buzzer` 试音，用 `buzzer-stop` 提前停止。`--on-match on` 开启同频成功时短鸣，默认为关闭。`diagnostics` 提供蜂鸣器就绪、播放、完成次数和故障状态。双板测试也按蜂鸣器开关核对触发次数。
 
 测试广播携带独立标记。测试记录存于 RAM。测试到时自动结束，并恢复此前的发现状态。日常配置和日常相遇记录沿用原有 NVS。
 

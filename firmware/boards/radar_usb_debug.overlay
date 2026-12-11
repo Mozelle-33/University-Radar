@@ -9,3 +9,8 @@
   /delete-property/ cts-pin;
   /delete-property/ hw-flow-control;
 };
+
+/* The USB firmware owns PWM0 for self-stopping buzzer playback. */
+&pwm0 {
+  ch0-pin = <13>;
+};

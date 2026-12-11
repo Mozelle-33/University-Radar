@@ -1,6 +1,7 @@
 """Manage a no-COB card and run a two-card radio test over CH340N USB serial."""
 import argparse
 from contextlib import ExitStack
+from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 import re
@@ -103,6 +104,7 @@ def test_cards(boards, seconds, different_tags=False):
 
     expected_records = 0 if different_tags else 1
     for index, status in enumerate(states):
+        expected_buzzer = expected_records if status.get("buzzerOnMatch", True) else 0
         status["observedExpectedPeer"] = status["received"] > 0
         if different_tags:
             status["recordVerified"] = status["records"] == 0 and not status["recordPeer"]
@@ -115,6 +117,7 @@ def test_cards(boards, seconds, different_tags=False):
         status["passed"] = (
             status["observedExpectedPeer"] and status["recordVerified"]
             and status["ledTriggers"] == expected_records and status["radioError"] == 0
+            and status.get("buzzerTriggers", expected_buzzer) == expected_buzzer
         )
     return {
         "test": "different-tags" if different_tags else "matching-tags",
@@ -129,6 +132,29 @@ def duration(value):
     if not 5 <= seconds <= 120:
         raise argparse.ArgumentTypeError("test duration must be 5–120 seconds")
     return seconds
+
+
+def duty_permille(value):
+    try:
+        scaled = Decimal(value) * 10
+    except InvalidOperation as error:
+        raise argparse.ArgumentTypeError("use a percentage such as 12.5") from error
+    if not scaled.is_finite() or not 10 <= scaled <= 125 or scaled != scaled.to_integral_value():
+        raise argparse.ArgumentTypeError("use 1–12.5 percent with at most one decimal place")
+    return int(scaled)
+
+
+def configure_buzzer(board, frequency, duration_ms, duty, on_match):
+    current = board.request("getBuzzer")
+    updates = {"frequencyHz": frequency, "durationMs": duration_ms, "dutyPermille": duty,
+               "onMatch": None if on_match is None else on_match == "on"}
+    if all(value is None for value in updates.values()):
+        return current
+    requested = {key: current[key] if value is None else value for key, value in updates.items()}
+    response = board.request("configureBuzzer", **requested)
+    if any(response.get(key) != value for key, value in requested.items()):
+        raise RuntimeError(f"{board.port}: card did not acknowledge the requested buzzer settings")
+    return response
 
 
 def read_encounters(board, cursor):
@@ -176,11 +202,18 @@ def main():
     discover = commands.add_parser("discover", help="turn discovery on or off")
     encounters = commands.add_parser("encounters", help="download encounter records")
     encounters.add_argument("--after", default="", metavar="CURSOR")
-    diagnostics = commands.add_parser("diagnostics", help="read radio, storage and test state")
-    for command in (config, edit, clock, discover, encounters, diagnostics):
+    diagnostics = commands.add_parser("diagnostics", help="read radio, storage, buzzer and test state")
+    buzzer = commands.add_parser("buzzer", help="play one short buzzer tone")
+    buzzer_stop = commands.add_parser("buzzer-stop", help="stop an active buzzer tone")
+    buzzer_config = commands.add_parser("buzzer-config", help="read or save buzzer settings")
+    for command in (config, edit, clock, discover, encounters, diagnostics, buzzer, buzzer_stop, buzzer_config):
         command.add_argument("ports", nargs=1, metavar="PORT")
     edit.add_argument("file", type=Path)
     discover.add_argument("state", choices=("on", "off"))
+    buzzer_config.add_argument("--frequency", type=int, metavar="HZ")
+    buzzer_config.add_argument("--duration", type=int, metavar="MS")
+    buzzer_config.add_argument("--duty", type=duty_permille, metavar="PERCENT")
+    buzzer_config.add_argument("--on-match", choices=("on", "off"))
     args = parser.parse_args()
     if args.command == "ports":
         print(json.dumps([{"port": port.device, "description": port.description}
@@ -212,6 +245,12 @@ def main():
                 result = boards[0].request("discovery", enabled=args.state == "on")
             elif args.command == "encounters":
                 result = read_encounters(boards[0], args.after)
+            elif args.command == "buzzer":
+                result = boards[0].request("buzzer")
+            elif args.command == "buzzer-stop":
+                result = boards[0].request("stopBuzzer")
+            elif args.command == "buzzer-config":
+                result = configure_buzzer(boards[0], args.frequency, args.duration, args.duty, args.on_match)
             else:
                 result = boards[0].request("diagnostics")
     except (OSError, RuntimeError, ValueError) as error:
