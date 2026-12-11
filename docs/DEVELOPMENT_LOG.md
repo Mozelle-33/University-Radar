@@ -669,3 +669,15 @@ In the different-tag round, the cards received 14 and 15 advertisements
 and produced zero records and triggers. Both cards exited bench mode.
 Profile values and revisions matched the pre-test snapshots, and the
 final diagnostics showed clear radio and storage fault flags.
+
+### Board 1 buzzer check
+
+The no-COB schematic and PCB netlist route P0.13 through R12 and Q2 to
+the MLT-5020 buzzer. A temporary SWD diagnostic drove hardware PWM
+while the card was powered over USB. The initial 50 percent duty test
+lost SWD communication briefly and lacked a completion event. An unloaded
+PWM control run completed.
+
+At 4 kHz and 12.5 percent duty, both 100 ms bursts completed and stopped.
+The operator heard both tones. The temporary register settings were restored
+and both USB serial ports returned their application status afterwards.
