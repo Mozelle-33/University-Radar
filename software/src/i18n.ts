@@ -28,6 +28,8 @@ export function setLanguage(next: Language): void {
 }
 
 const en: Record<string, string> = {
+  查看雷达卡正面: "Show the front of the radar card",
+  查看雷达卡背面: "Show the back of the radar card",
   搜索标签: "Search tags",
   标签分类: "Tag category",
   全部分类: "All categories",

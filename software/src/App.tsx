@@ -17,7 +17,7 @@ import {
   ChevronRight,
   CircleHelp,
   Eye,
-  Fingerprint,
+  Languages,
   GraduationCap,
   Handshake,
   Layers3,
@@ -67,6 +67,8 @@ import {
 } from "./storage";
 import { englishLabel, getLanguage, setLanguage, t } from "./i18n";
 import { STUDY_MODE } from "./study";
+import { Brand, CardArtwork, Contours, RadarLens } from "./CardArtwork";
+import { useAppleGlass } from "./appleGlass";
 import {
   bluetoothAvailability,
   RadarBleClient,
@@ -649,7 +651,7 @@ export default function App() {
   const [storageWarning, setStorageWarning] = useState(loaded.warning);
   const [tab, setTab] = useState<Tab>("radar");
   useEffect(() => {
-    if (NATIVE_LAYOUT) window.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
   }, [tab]);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -885,6 +887,23 @@ export default function App() {
   }
   const closeDialog = useCallback(() => setDialog(null), []);
   const closeEncounter = useCallback(() => setSelectedId(null), []);
+  function beginSetup() {
+    commit({ ...initialState(), onboarded: true });
+    setTab("profile");
+  }
+  const appleGlass = useAppleGlass({
+    mode: !NATIVE_LAYOUT || dialog || selected ? "hidden" : state.onboarded ? "tabs" : "welcome",
+    language,
+    labels: state.onboarded
+      ? NAV.map((item) => t(item.label))
+      : [t("先体验演示"), t("设置我的真实设备")],
+    selected: NAV.findIndex((item) => item.id === tab),
+    onSelect: (index) => {
+      if (state.onboarded) setTab(NAV[index].id);
+      else if (index === 0) commit(demoState());
+      else beginSetup();
+    },
+  });
   const syncLabel = busy
     ? t("正在同步…")
     : hasMore
@@ -901,13 +920,18 @@ export default function App() {
         setUiLanguage(next);
       }}
     >
+      <Languages size={16} aria-hidden="true" />
       {language === "zh" ? "EN" : "中文"}
     </button>
   );
 
   return (
-    <div className={`app-shell${NATIVE_LAYOUT ? " native-app" : ""}${dialog || selected ? " has-dialog" : ""}`}>
-      {!state.onboarded && languageControl}
+    <div className={`app-shell${NATIVE_LAYOUT ? " native-app" : ""}${dialog || selected ? " has-dialog" : ""}${state.onboarded ? "" : " onboarding"}`}
+      data-tab={tab} data-apple-glass={appleGlass || undefined}>
+      <div className="terrain" aria-hidden="true">
+        <Contours />
+        <Contours />
+      </div>
       <a className="skip-link" href="#main">
         {t("跳到主要内容")}
       </a>
@@ -920,15 +944,7 @@ export default function App() {
             setTab("radar");
           }}
         >
-          <span className="brand-mark">
-            <Radar size={27} strokeWidth={1.5} />
-          </span>
-          <span>
-            University
-            <span className="brand-second">
-              Radar<span className="brand-dot">.</span>
-            </span>
-          </span>
+          <Brand />
         </a>
         <div className="workspace-label">
           {t("你的同频空间")}
@@ -992,7 +1008,7 @@ export default function App() {
           ) : (
             <div className="breadcrumb">
               <span className="mobile-brand">
-                <Radar size={20} /> UR
+                <img src="/icon.svg" width="26" height="26" alt="University Radar" />
               </span>
               <span className="desktop-only">{t("我的空间")}</span>
               <ChevronRight size={13} />
@@ -1018,7 +1034,7 @@ export default function App() {
             </button>
           </div>
         </header>
-        <main id="main">
+        <main id="main" key={tab}>
           {STUDY_MODE && (
             <div className="study-notice">
               {t(
@@ -1090,8 +1106,9 @@ export default function App() {
 
           {tab === "radar" && (
             <>
-              <div className="dashboard-grid">
+              <div className="dashboard-grid" data-discovery={active ? "active" : "paused"}>
                 {!NATIVE_LAYOUT && <section className="hero-card">
+                  <Contours />
                   <div className="hero-copy">
                     <Pill>
                       <span className="status-dot" />
@@ -1124,21 +1141,7 @@ export default function App() {
                       <LockKeyhole size={12} /> {t("匿名记录 · 无实时定位")}
                     </div>
                   </div>
-                  <div className="frequency-art" aria-hidden="true">
-                    <div className="orbit orbit-1" />
-                    <div className="orbit orbit-2" />
-                    <div className="orbit orbit-3" />
-                    <div className="orbit-line" />
-                    <span className="orbit-point p1" />
-                    <span className="orbit-point p2" />
-                    <span className="orbit-point p3" />
-                    <div className="orbit-core">
-                      <Fingerprint size={47} strokeWidth={1} />
-                    </div>
-                    <span className="orbit-tag t1">{t("共同的热爱")}</span>
-                    <span className="orbit-tag t2">{t("相似的方向")}</span>
-                    <span className="orbit-label">FIND YOUR FREQUENCY</span>
-                  </div>
+                  <RadarLens />
                 </section>}
                 <section className="device-card">
                   <div className="section-top">
@@ -1150,20 +1153,13 @@ export default function App() {
                     ) : <Bluetooth size={17} />}
                   </div>
                   {!NATIVE_LAYOUT && <div className="radar-device" aria-hidden="true">
-                    <div className="device-notch" />
-                    <span>
-                      UNIVERSITY
-                      <br />
-                      <b>RADAR.</b>
-                    </span>
-                    <Radar size={37} strokeWidth={0.8} />
-                    <i />
-                    <small>nRF52832</small>
+                    <span className="printed-card printed-back" />
                   </div>}
                   {NATIVE_LAYOUT && (
-                    <span className="native-device-icon" aria-hidden="true">
-                      <Radar size={26} strokeWidth={1.6} />
-                    </span>
+                    <div className="native-signal">
+                      <Contours />
+                      <RadarLens />
+                    </div>
                   )}
                   <div className="device-info">
                     <strong>
@@ -1699,34 +1695,19 @@ export default function App() {
             role="dialog"
             aria-modal="true"
           >
-            {!NATIVE_LAYOUT && <div className="welcome-art">
-              <Radar size={62} strokeWidth={0.8} />
-              <p>UNIVERSITY RADAR</p>
-              <h2>
+            <header className="welcome-head">
+              <Brand />
+              {languageControl}
+            </header>
+            <div className="welcome-art">
+              <Contours />
+              <CardArtwork />
+            </div>
+            <div className="welcome-copy">
+              <h1 id="welcome-title">
                 {t("找到同频，")}
                 <br />
-                {t("也保有边界。")}
-              </h2>
-              <span>
-                AN OPEN WORLD.
-                <br />
-                AT YOUR OWN PACE.
-              </span>
-            </div>}
-            <div className="welcome-copy">
-              {NATIVE_LAYOUT ? (
-                <span className="native-welcome-icon" aria-hidden="true">
-                  <Radar size={28} strokeWidth={1.6} />
-                </span>
-              ) : <Pill>{t("欢迎来到你的同频空间")}</Pill>}
-              <h1 id="welcome-title">
-                {NATIVE_LAYOUT ? "University Radar" : (
-                  <>
-                    {t("从一次安心的")}
-                    <br />
-                    {t("相遇开始。")}
-                  </>
-                )}
+                <span>{t("也保有边界。")}</span>
               </h1>
               <div className="welcome-point">
                 <ShieldCheck size={20} />
@@ -1759,10 +1740,7 @@ export default function App() {
               {!STUDY_MODE && (
                 <button
                   className="outline full"
-                  onClick={() => {
-                    commit({ ...initialState(), onboarded: true });
-                    setTab("profile");
-                  }}
+                  onClick={beginSetup}
                 >
                   {t("设置我的真实设备")}
                   <Bluetooth size={16} />

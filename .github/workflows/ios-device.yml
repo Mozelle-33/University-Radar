@@ -1,0 +1,54 @@
+name: Build iPhone device app
+on:
+  push:
+    branches: [card-glass-ui]
+    paths: ['software/**', 'shared/**', '.github/workflows/ios-device.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: software/package-lock.json
+      - name: Sync the iOS interface
+        working-directory: software
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+      - name: Compile and package the unsigned arm64 device build
+        run: |
+          xcodebuild -project software/ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/radar-device" CODE_SIGNING_ALLOWED=NO build \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || {
+              tail -100 "$RUNNER_TEMP/xcodebuild.log"
+              exit 1
+            }
+          app="$RUNNER_TEMP/radar-device/Build/Products/Debug-iphoneos/App.app"
+          test -f "$app/public/index.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.universityradar.app
+          xcrun lipo -verify_arch arm64 "$app/App"
+          mkdir -p "$RUNNER_TEMP/iphone/Payload"
+          ditto "$app" "$RUNNER_TEMP/iphone/Payload/App.app"
+          cd "$RUNNER_TEMP/iphone"
+          zip -qy -r University-Radar-Violet-iPhone.ipa Payload
+          unzip -tq University-Radar-Violet-iPhone.ipa
+          shasum -a 256 University-Radar-Violet-iPhone.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: university-radar-iphone
+          path: ${{ runner.temp }}/iphone/University-Radar-Violet-iPhone.ipa
+          if-no-files-found: error
+          retention-days: 14

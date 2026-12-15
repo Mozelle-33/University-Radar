@@ -80,7 +80,7 @@
 
 .native-app .device-card {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   column-gap: 11px;
   row-gap: 10px;
@@ -120,27 +120,15 @@
   text-align: right;
 }
 
-.native-app .native-device-icon,
-.native-app .native-welcome-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  color: var(--accent-strong);
-  border-radius: 13px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-strong);
-}
-
 .native-app .device-info {
-  grid-column: 2;
+  grid-column: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .native-app .device-state {
   margin-top: 3px;
-  justify-content: flex-start;
+  justify-content: center;
   line-height: 1.35;
 }
 
@@ -204,40 +192,6 @@
   padding: 19px 15px;
 }
 
-.native-app .mobile-nav {
-  display: grid;
-  position: fixed;
-  inset: auto 0 0;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  min-height: var(--native-nav);
-  height: auto;
-  padding: 6px max(8px, env(safe-area-inset-right, 0px))
-    calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
-  gap: 4px;
-  z-index: 40;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-}
-
-.native-app .mobile-nav button {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 54px;
-  padding: 4px 1px;
-  gap: 3px;
-  font-size: .72rem;
-  line-height: 1.25;
-  border-radius: 12px;
-  color: var(--muted);
-}
-
-.native-app .mobile-nav button.active {
-  color: var(--accent-strong);
-  font-weight: 650;
-  background: var(--surface-subtle);
-}
-
 .native-app .toast {
   left: 50%;
   right: auto;
@@ -251,23 +205,17 @@
   bottom: auto;
 }
 
-.native-app .modal-backdrop,
-.native-app .welcome-backdrop {
+.native-app .modal-backdrop {
   align-items: flex-end;
   padding: max(10px, env(safe-area-inset-top, 0px)) 0 0;
 }
 
-.native-app .modal,
-.native-app .welcome {
+.native-app .modal {
   display: block;
   width: min(100%, 560px);
   max-height: calc(100dvh - max(10px, env(safe-area-inset-top, 0px)));
   overscroll-behavior: contain;
   overflow: auto;
-  border-radius: 22px 22px 0 0;
-}
-
-.native-app .modal {
   padding: 0 max(16px, env(safe-area-inset-right, 0px))
     calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
@@ -288,16 +236,6 @@
 .native-app main input:not([type="checkbox"]),
 .native-app main select {
   font-size: 16px;
-}
-
-.native-app .welcome-copy {
-  padding: 18px max(18px, env(safe-area-inset-right, 0px))
-    calc(18px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
-}
-
-.native-app .welcome-copy h1 {
-  font-size: 1.48rem;
-  margin: 10px 0 16px;
 }
 
 @media (max-width: 345px) {
