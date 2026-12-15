@@ -17,7 +17,9 @@ final class RadarBridgeViewController: CAPBridgeViewController {
 final class RadarGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "RadarGlassPlugin"
     let jsName = "RadarGlass"
-    let pluginMethods = [CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise)
+    ]
 
     private var bar: UIView?
     private var labels: [String] = []
