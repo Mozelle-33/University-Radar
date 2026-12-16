@@ -11,6 +11,12 @@
 #define RADAR_DWELL_WINDOW_MS 5000
 #define RADAR_DWELL_MIN_MS 2000
 #define RADAR_TRACKED_PEERS 8
+#define RADAR_SECOND_PULSE_MS 550
+#define RADAR_FEEDBACK_END_MS 3150
+typedef enum {
+  RADAR_CUE_FINISHED, RADAR_CUE_BLUE, RADAR_CUE_DARK, RADAR_CUE_GREEN
+} radar_cue_t;
+radar_cue_t radar_saved_cue(uint32_t elapsed_ms);
 typedef struct {
   uint32_t revision;
   uint32_t expires_at;
@@ -56,7 +62,8 @@ typedef struct {
 } radar_store_t;
 bool radar_config_valid(const radar_config_t *config);
 bool radar_is_active(const radar_config_t *config, uint32_t now);
-bool radar_connection_allowed(bool settings_ready, bool has_bond, bool bonded_peer, bool window_open);
+bool radar_new_bond_allowed(size_t count, size_t capacity, bool startup, bool wired_window);
+bool radar_connection_allowed(bool settings_ready, bool bonded_peer, bool may_pair);
 uint8_t radar_popcount(uint16_t value);
 bool radar_matches(const radar_config_t *local, const radar_peer_t *peer, uint32_t now);
 void radar_encode_adv(const radar_config_t *config, const uint8_t token[8], uint8_t out[RADAR_ADV_LENGTH]);

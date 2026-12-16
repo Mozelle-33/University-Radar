@@ -1,6 +1,15 @@
 #include "radar_core.h"
 #include <string.h>
 
+radar_cue_t radar_saved_cue(uint32_t elapsed_ms) {
+  if (elapsed_ms < 260) return RADAR_CUE_BLUE;
+  if (elapsed_ms < RADAR_SECOND_PULSE_MS) return RADAR_CUE_DARK;
+  if (elapsed_ms < RADAR_SECOND_PULSE_MS + 260) return RADAR_CUE_BLUE;
+  if (elapsed_ms < 950) return RADAR_CUE_DARK;
+  if (elapsed_ms < RADAR_FEEDBACK_END_MS) return RADAR_CUE_GREEN;
+  return RADAR_CUE_FINISHED;
+}
+
 bool radar_config_valid(const radar_config_t *c) {
   return c && c->mode <= 1 && c->school >= 1 && c->school <= 3 && c->min_shared >= 1 && c->min_shared <= 3
     && (c->tags & ~RADAR_TAG_MASK) == 0 && c->discovery <= 1 && c->require_school <= 1 && c->revision > 0;
@@ -8,8 +17,12 @@ bool radar_config_valid(const radar_config_t *c) {
 bool radar_is_active(const radar_config_t *c, uint32_t now) {
   return radar_config_valid(c) && c->discovery && c->tags && now > 0 && now < c->expires_at;
 }
-bool radar_connection_allowed(bool settings_ready, bool has_bond, bool bonded_peer, bool window_open) {
-  return settings_ready && (has_bond ? bonded_peer : window_open);
+bool radar_new_bond_allowed(size_t count, size_t capacity, bool startup, bool wired_window) {
+  if (count >= capacity) return false;
+  return count == 0 ? startup : count == 1 && wired_window;
+}
+bool radar_connection_allowed(bool settings_ready, bool bonded_peer, bool may_pair) {
+  return settings_ready && (bonded_peer || may_pair);
 }
 uint8_t radar_popcount(uint16_t value) { uint8_t count = 0; for (; value; value &= (uint16_t)(value - 1)) count++; return count; }
 bool radar_matches(const radar_config_t *c, const radar_peer_t *p, uint32_t now) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canDiscover,
   canReveal,
+  discoveryPauseReason,
   demoState,
   initialState,
   isEncounter,
@@ -45,6 +46,20 @@ describe("matching and privacy", () => {
     expect(canDiscover({ ...profile, broadcastConsent: false }, 1000)).toBe(
       false,
     );
+  });
+  it("explains each pause condition with the same rules used for BLE sync", () => {
+    const { profile } = demoState(1000);
+    for (const [changes, reason] of [
+      [{ tags: [] }, "tags"],
+      [{ broadcastConsent: false }, "consent"],
+      [{ intentExpiresAt: 1000 }, "expired"],
+      [{ discovery: false }, "switch"],
+      [{ tags: [5], minSharedTags: 1 }, null],
+    ] as const) {
+      const p = { ...profile, ...changes, tags: [...("tags" in changes ? changes.tags : profile.tags)] };
+      expect(discoveryPauseReason(p, 1000)).toBe(reason);
+      expect(canDiscover(p, 1000)).toBe(reason === null);
+    }
   });
   it("preserves local block and consent decisions during repeated synchronization", () => {
     const { encounters } = demoState();

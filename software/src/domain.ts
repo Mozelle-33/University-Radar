@@ -173,13 +173,15 @@ export function matchReasons(profile: Profile, encounter: Encounter): string[] {
 export function isIntentActive(profile: Profile, now = Date.now()) {
   return profile.intentExpiresAt > now;
 }
+export function discoveryPauseReason(profile: Profile, now = Date.now()) {
+  if (!profile.tags.length) return "tags";
+  if (!profile.broadcastConsent) return "consent";
+  if (!isIntentActive(profile, now)) return "expired";
+  if (!profile.discovery) return "switch";
+  return null;
+}
 export function canDiscover(profile: Profile, now = Date.now()) {
-  return (
-    profile.discovery &&
-    profile.broadcastConsent &&
-    profile.tags.length > 0 &&
-    isIntentActive(profile, now)
-  );
+  return discoveryPauseReason(profile, now) === null;
 }
 export function mergeEncounters(
   existing: Encounter[],

@@ -761,3 +761,42 @@ changes, and scroll restoration at 320 CSS pixels.
 These are browser checks. Actual presentation rates in WKWebView,
 Core Animation and Android WebView require physical high-refresh phones.
 The OS chooses the frame rate. No simulator or phone test was run.
+
+## No-COB card pairing and recorded encounters, 16 December 2026
+
+Both physical nRF52832 cards now run the 161,548-byte USB 0.1.5 image.
+The USB variant retains the original client and supports one additional
+bond via an explicit, wired 60-second enrollment window. It continues
+to allow one encrypted client at a time. Cold boot on a bonded card
+does not enroll another client. Standard and COB builds keep one slot.
+
+On a successful write of a new ordinary encounter, the no-COB cards
+flash blue twice for 260 ms each and hold green for 2.2 seconds. The
+entire cue lasts about 3.15 seconds. The independent match-tone option
+adds two short pulses. The switch was enabled on both cards after
+checking the original settings. The existing RAM bench mode uses a
+different signal and was not used as evidence of a real encounter.
+
+Before updating each card, we verified its identity and saved Flash,
+UICR and FICR locally. An unstable debug link interrupted the first
+update. After correcting the wiring, segmented writes and independent
+512 KiB readbacks on both cards verified the new 40-page application
+area and unchanged remaining Flash, including NVS, plus UICR and FICR.
+The application booted on both cards, with the same configuration and
+ordinary history each had before its update.
+
+The first card kept its Windows bond and reported two bonds, an encrypted
+iPhone session and a closed enrollment window after pairing. The second
+card kept its original iPhone bond. Both started with zero ordinary
+records. A paused configuration was acknowledged during preparation,
+even though the operator expected discovery to be active. The client now
+explains missing tags, broadcast consent, expiry or the separate discovery
+switch before sync, and distinguishes active from paused acknowledgements.
+Editing the intent or discovery switch preserves unsaved tag choices.
+
+All three firmware builds passed HEX and binary verification. Direct C
+core tests, ten host tests, the protocol check, 39 client tests, the
+client build, Capacitor sync and Android signature verification passed.
+The phones used their existing app builds. The updated interface and
+the visible timing and sound of a new persisted encounter still require
+physical acceptance.

@@ -45,9 +45,13 @@ def verify(variant='standard'):
     required = ['CONFIG_FLASH_SIZE=512', 'CONFIG_FLASH_LOAD_OFFSET=0x0',
                 'CONFIG_FLASH_LOAD_SIZE=0x7a000', 'CONFIG_NVS=y', 'CONFIG_BT_SETTINGS=y', 'CONFIG_BT_PERIPHERAL=y']
     if variant == 'usb-debug':
-        required.extend(['CONFIG_SERIAL=y', 'CONFIG_UART_0_INTERRUPT_DRIVEN=y', 'CONFIG_BT_OBSERVER=y'])
+        required.extend(['CONFIG_SERIAL=y', 'CONFIG_UART_0_INTERRUPT_DRIVEN=y', 'CONFIG_BT_OBSERVER=y',
+                         'CONFIG_BT_MAX_PAIRED=2', 'CONFIG_BT_MAX_CONN=1',
+                         'CONFIG_BT_SMP_APP_PAIRING_ACCEPT=y', 'CONFIG_BT_FILTER_ACCEPT_LIST=y'])
+        assert 'CONFIG_BT_KEYS_OVERWRITE_OLDEST=y' not in config, 'Existing bonds must not be evicted'
         assert 'CONFIG_GPIO_AS_PINRESET=y' not in config, 'USB debug must preserve UICR reset configuration'
     else:
+        required.append('CONFIG_BT_MAX_PAIRED=1')
         assert 'CONFIG_SERIAL=y' not in config, 'Production UART must stay disabled'
     for setting in required:
         assert setting in config, f'Missing {setting}'

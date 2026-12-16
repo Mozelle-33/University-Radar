@@ -4,16 +4,40 @@
 #include <stdio.h>
 #include <string.h>
 static radar_store_t store;
+static void test_saved_cue(void) {
+  unsigned int blue = 0, green = 0, pulses = 0;
+  radar_cue_t last = RADAR_CUE_FINISHED;
+  for (uint32_t ms = 0; ms < RADAR_FEEDBACK_END_MS; ++ms) {
+    radar_cue_t current = radar_saved_cue(ms);
+    assert(current != RADAR_CUE_FINISHED);
+    blue += current == RADAR_CUE_BLUE;
+    green += current == RADAR_CUE_GREEN;
+    pulses += current == RADAR_CUE_BLUE && current != last;
+    last = current;
+  }
+  assert(pulses == 2 && blue == 520 && green == 2200);
+  assert(radar_saved_cue(0) == RADAR_CUE_BLUE);
+  assert(radar_saved_cue(RADAR_SECOND_PULSE_MS) == RADAR_CUE_BLUE);
+  assert(radar_saved_cue(RADAR_FEEDBACK_END_MS) == RADAR_CUE_FINISHED);
+  assert(radar_saved_cue(UINT32_MAX) == RADAR_CUE_FINISHED);
+  puts("PASS: two separate blue pulses, steady green, then off");
+}
 static void test_phone_admission(void) {
-  assert(radar_connection_allowed(true, false, false, true));
-  assert(!radar_connection_allowed(true, false, false, false));
-  assert(!radar_connection_allowed(true, true, false, true));
-  assert(!radar_connection_allowed(true, true, false, false));
-  assert(radar_connection_allowed(true, true, true, true));
-  assert(radar_connection_allowed(true, true, true, false));
-  assert(!radar_connection_allowed(false, false, false, true));
-  assert(!radar_connection_allowed(false, true, true, false));
-  puts("PASS: first-phone window, saved bond and failed settings admission");
+  for (size_t capacity = 1; capacity <= 2; ++capacity) {
+    assert(radar_new_bond_allowed(0, capacity, true, false));
+    assert(!radar_new_bond_allowed(0, capacity, false, true));
+    assert(!radar_new_bond_allowed(1, capacity, true, false));
+    assert(!radar_new_bond_allowed(capacity, capacity, true, true));
+  }
+  assert(radar_new_bond_allowed(1, 2, false, true));
+  assert(!radar_new_bond_allowed(1, 2, false, false));
+  assert(!radar_new_bond_allowed(2, 2, false, true));
+  assert(radar_connection_allowed(true, true, false));
+  assert(radar_connection_allowed(true, false, true));
+  assert(!radar_connection_allowed(true, false, false));
+  assert(!radar_connection_allowed(false, true, true));
+  assert(!radar_connection_allowed(false, false, true));
+  puts("PASS: first bond, explicit USB enrollment, capacity limits and saved peers");
 }
 static void test_dwell_tracking(void) {
   radar_dwell_t dwell;
@@ -39,6 +63,7 @@ static void test_dwell_tracking(void) {
   puts("PASS: concurrent peers, bounded dwell, changed rules and stale sightings");
 }
 int main(void) {
+  test_saved_cue();
   test_phone_admission();
   test_dwell_tracking();
   radar_config_t c = { .revision = 1, .expires_at = 2000000000, .tags = 3, .mode = 0, .school = 1, .min_shared = 1, .require_school = 1, .discovery = 1 };

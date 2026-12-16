@@ -157,6 +157,19 @@ def configure_buzzer(board, frequency, duration_ms, duty, on_match):
     return response
 
 
+def pairing_control(board, action):
+    if action not in ("status", "open", "close"):
+        raise ValueError("unknown pairing action")
+    if action == "status":
+        return board.request("pairingStatus")
+    result = board.request("pairingWindow", enabled=action == "open")
+    remaining = result.get("extraWindowMs")
+    if (type(remaining) is not int or not 0 <= remaining <= 60000
+            or (remaining > 0) != (action == "open")):
+        raise RuntimeError(f"{board.port}: pairing window not acknowledged")
+    return result
+
+
 def read_encounters(board, cursor):
     records = []
     while True:
@@ -203,6 +216,9 @@ def main():
     encounters = commands.add_parser("encounters", help="download encounter records")
     encounters.add_argument("--after", default="", metavar="CURSOR")
     diagnostics = commands.add_parser("diagnostics", help="read radio, storage, buzzer and test state")
+    pairing = commands.add_parser("pairing", help="check clients or request a 60-second second-client window over USB")
+    pairing.add_argument("ports", nargs=1, metavar="PORT")
+    pairing.add_argument("action", nargs="?", choices=("status", "open", "close"), default="status")
     buzzer = commands.add_parser("buzzer", help="play one short buzzer tone")
     buzzer_stop = commands.add_parser("buzzer-stop", help="stop an active buzzer tone")
     buzzer_config = commands.add_parser("buzzer-config", help="read or save buzzer settings")
@@ -237,6 +253,8 @@ def main():
                 result = test_cards(boards, args.seconds, args.different_tags)
             elif args.command == "config":
                 result = boards[0].request("getConfiguration")
+            elif args.command == "pairing":
+                result = pairing_control(boards[0], args.action)
             elif args.command == "configure":
                 result = configure(boards[0], args.file)
             elif args.command == "clock":

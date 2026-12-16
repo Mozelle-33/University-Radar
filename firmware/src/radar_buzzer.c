@@ -41,7 +41,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(radar_buzzer, "buzzer", NULL, load_config, NULL, 
 
 void radar_buzzer_init(const struct device *gpio) {
   if (!gpio || !device_is_ready(gpio) || gpio_pin_configure(gpio, BUZZER_PIN, GPIO_OUTPUT_LOW)) return;
-  const uint32_t pins[4] = {
+  uint32_t pins[4] = {
     BUZZER_PIN, NRF_PWM_PIN_NOT_CONNECTED, NRF_PWM_PIN_NOT_CONNECTED, NRF_PWM_PIN_NOT_CONNECTED
   };
   const nrf_pwm_sequence_t sequence = { .values.p_common = &sample, .length = 1 };

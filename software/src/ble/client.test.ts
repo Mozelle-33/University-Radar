@@ -194,6 +194,18 @@ describe("real BLE adapter contract", () => {
       "flash_write_failed",
     );
   });
+  it("distinguishes a paused acknowledgement from an active one with the same saved tag", async () => {
+    const client = new RadarBleClient();
+    await client.connect();
+    const profile = { ...demoState().profile, mode: "student" as const, tags: [5], minSharedTags: 1 };
+    for (const flag of ["discovery", "broadcastConsent"] as const) {
+      expect(await client.configure({ ...profile, [flag]: false }, 9)).toBe(false);
+      expect(requests.at(-1)?.config).toMatchObject({ discovery: false, tags: [] });
+    }
+    expect(await client.configure(profile, 10)).toBe(true);
+    expect(requests.at(-1)?.config).toMatchObject({ discovery: true, tags: [5], minSharedTags: 1 });
+    await client.disconnect();
+  });
   it("sends disabled discovery and no tags when the intent has expired", async () => {
     const client = new RadarBleClient();
     await client.connect();

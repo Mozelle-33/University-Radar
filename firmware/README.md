@@ -9,8 +9,8 @@
 | 功能 | 芯片引脚 | 实现 |
 |---|---|---|
 | 红灯 LED_R | P0.25 | 低电平点亮；持久化／扫描故障短闪 |
-| 绿灯 LED_G | P0.26 | 低电平点亮；成功保存同频相遇后亮300ms |
-| 蓝灯 LED_B | P0.27 | 低电平点亮；未绑定设备的首次绑定窗口每4秒短闪25ms |
+| 绿灯 LED_G | P0.26 | 低电平点亮。标准版与 COB 版保存相遇后亮 300 ms，USB 版的正式相遇亮 2.2 秒 |
+| 蓝灯 LED_B | P0.27 | 低电平点亮。配对窗口每 4 秒短闪 25 ms，USB 版正式相遇时连续提示两次 |
 | 电池采样 | P0.04 / AIN2 | 1MΩ＋1MΩ，内部0.6V参考／1⁄6增益，12bit，40µs采样 |
 | TXD / RXD | P0.06 / P0.08 | `usb-debug` 使用板载 CH340N；日用镜像关闭 UART |
 | RESET / SW1 | P0.21 | `CONFIG_GPIO_AS_PINRESET=y`，不当普通按键读取 |
@@ -78,6 +78,22 @@ python ..\scripts\generate_protocol.py --check
 `0.1.4-zephyr-usb` 的 `buzzer-config` 可读取或保存 3800–4200 Hz、20–500 ms 和 1%–12.5% 占空比。配置保存到独立的 NVS 条目。用 `buzzer` 试音，用 `buzzer-stop` 提前停止。`--on-match on` 开启同频成功时短鸣，默认为关闭。`diagnostics` 提供蜂鸣器就绪、播放、完成次数和故障状态。双板测试也按蜂鸣器开关核对触发次数。
 
 测试广播携带独立标记。测试记录存于 RAM。测试到时自动结束，并恢复此前的发现状态。日常配置和日常相遇记录沿用原有 NVS。
+
+### 无 COB 卡片的正式相遇提示与第二台客户端
+
+`0.1.5-zephyr-usb` 成功保存一条新的日常相遇后，两次点亮蓝灯，每次 260 ms，起点相隔 550 ms。第 950 ms 起绿灯持续 2.2 秒，整段约 3.15 秒。蓝灯亮起时，若已开启 `buzzer-config COM7 --on-match on`，蜂鸣器会按已保存的参数短鸣。关闭开关时只有灯光。`buzzer-stop` 同时取消待播放的第二声。开机、同步旧记录、重复代号被去重及写入失败均不会启动这段提示。RAM 调试沿用独立的单次短提示。
+
+USB 命令 `diagnostics` 的 `nearbyReports` 统计本次上电后收到的可解析普通近邻广播，可能来自多个设备。`savedCues` 统计正式保存后启动的提示，`cueActive` 表示提示是否仍在播放。这些计数不能单独证明某个具体对端或实际声光。
+
+USB 版最多记住两个客户端，同时只连接一个。已有一个绑定时重启不会开放第二个名额。先暂停发现、断开当前客户端，确认另一台手机准备好后，从有线 USB 主机发起 60 秒配对。请在受控环境操作，窗口内其他在场设备也可能尝试配对。操作命令中的 COM7 替换为实际串口。
+
+```powershell
+.\.venv\Scripts\python.exe tools/usb_match_test.py pairing COM7
+.\.venv\Scripts\python.exe tools/usb_match_test.py pairing COM7 open
+.\.venv\Scripts\python.exe tools/usb_match_test.py pairing COM7 close
+```
+
+第一条只读绑定数量、连接状态、加密状态与额外窗口的剩余时间。第二条开放一次额外配对。配对成功、超时或重启后窗口关闭，第三条可提前结束等待。两台设备一旦绑定均能同步与写入配置，旧的绑定不会自动被替换。标准版与 COB 版仍仅保存一个绑定。
 
 ## 核心逻辑测试
 

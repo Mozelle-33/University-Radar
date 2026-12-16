@@ -44,7 +44,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  canDiscover,
+  discoveryPauseReason,
   canReveal,
   demoState,
   FIELD_NAMES,
@@ -254,7 +254,9 @@ function ProfileEditor({
   );
   function submit(e: FormEvent) {
     e.preventDefault();
-    onSave(draft);
+    // The intent and discovery controls are saved independently of this form.
+    const { name, major, contact, mode, schoolId, tags, minSharedTags, requireSameSchool, broadcastConsent } = draft;
+    onSave({ name, major, contact, mode, schoolId, tags, minSharedTags, requireSameSchool, broadcastConsent });
   }
   return (
     <form className="profile-form" onSubmit={submit}>
@@ -700,7 +702,13 @@ export default function App() {
   }
   const profile = state.profile,
     isDemo = state.source === "demo";
-  const active = canDiscover(profile, now);
+  const pauseReason = discoveryPauseReason(profile, now);
+  const active = pauseReason === null;
+  const pauseHint = pauseReason === "tags" ? t("请在「我的」中选择至少一个标签并保存资料与规则。")
+    : pauseReason === "consent" ? t("请在「我的」中勾选允许设备广播，再保存资料与规则。")
+    : pauseReason === "expired" ? t("意向已过期，请更新有效期。")
+    : pauseReason === "switch" ? t("请在「我的」中打开「允许发现」开关。")
+    : "";
   const visible = state.encounters.filter(
     (e) => !e.hidden && !e.blocked && e.source === state.source,
   );
@@ -823,7 +831,9 @@ export default function App() {
       notify(
         page.hasMore
           ? t("本批记录已保存，点击同步继续读取")
-          : t("配置已确认，相遇记录已同步"),
+          : discovery
+            ? t("设备已开启发现，相遇记录已同步")
+            : t("相遇记录已同步，设备发现已暂停"),
       );
     } catch (e) {
       setDeviceError(e instanceof Error ? e.message : t("同步失败"));
@@ -1546,7 +1556,7 @@ export default function App() {
             <div className="profile-layout">
               <section className="panel">
                 <ProfileEditor
-                  key={state.configRevision}
+                  key={state.source}
                   profile={profile}
                   onSave={updateProfile}
                   isDemo={isDemo}
@@ -1590,6 +1600,7 @@ export default function App() {
                     />
                   </div>
                   <p className="task-hint">{discoveryDetail}</p>
+                  {!isDemo && pauseHint && <p className="task-hint">{pauseHint}</p>}
                   {discoverySync}
                   <button
                     className="setting-link"
@@ -1818,6 +1829,22 @@ export default function App() {
               {t("版本")} {state.configRevision}
             </Pill>
           </div>
+          {!isDemo && (
+            <div className="note" role="status">
+              <Radio size={18} />
+              <div>
+                <strong>{dirty
+                  ? active ? t("同步后将开启发现") : t("同步后将暂停发现")
+                  : confirmedDiscovery && isIntentActive(profile, now)
+                    ? t("设备已确认开启发现") : t("设备发现已暂停")}</strong>
+                <p>{active
+                  ? [t(profile.mode === "student" ? "在校学生" : "毕业校友"),
+                      profile.tags.map((id) => t(tagName(id))).join(" / "),
+                      t("至少共同命中") + " " + profile.minSharedTags].join(" · ")
+                  : pauseHint}</p>
+              </div>
+            </div>
+          )}
           <p className="subtle">
             {t(
               "手机连接用于配置和同步。离开手机后，nRF52832 继续使用已保存的规则。关闭手机蓝牙不会自动暂停设备发现。",

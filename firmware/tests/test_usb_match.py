@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from firmware.tools.usb_match_test import (
-    Board, PROTOCOL, configure, configure_buzzer, duty_permille, read_encounters, test_cards as run_card_test,
+    Board, PROTOCOL, configure, configure_buzzer, duty_permille, pairing_control, read_encounters, test_cards as run_card_test,
 )
 
 
@@ -64,6 +64,22 @@ class SimulatedCard:
 
 
 class UsbMatchTests(unittest.TestCase):
+    def test_pairing_is_read_only_by_default_and_bounded_on_request(self):
+        board = Mock(port="COM1")
+        board.request.return_value = {"bondCount": 1, "extraWindowMs": 0}
+        self.assertEqual(pairing_control(board, "status")["bondCount"], 1)
+        board.request.assert_called_once_with("pairingStatus")
+        board.request.return_value = {"extraWindowMs": 60000}
+        pairing_control(board, "open")
+        board.request.assert_called_with("pairingWindow", enabled=True)
+        board.request.return_value = {"extraWindowMs": 0}
+        pairing_control(board, "close")
+        board.request.assert_called_with("pairingWindow", enabled=False)
+        for invalid in (0, True, None, 60001):
+            board.request.return_value = {"extraWindowMs": invalid}
+            with self.assertRaises(RuntimeError):
+                pairing_control(board, "open")
+
     def test_reads_only_correlated_complete_serial_response(self):
         connection = TestSerial()
         response = Board(connection).request("status")
