@@ -2,12 +2,22 @@
 #include <string.h>
 
 radar_cue_t radar_saved_cue(uint32_t elapsed_ms) {
-  if (elapsed_ms < 260) return RADAR_CUE_BLUE;
-  if (elapsed_ms < RADAR_SECOND_PULSE_MS) return RADAR_CUE_DARK;
-  if (elapsed_ms < RADAR_SECOND_PULSE_MS + 260) return RADAR_CUE_BLUE;
-  if (elapsed_ms < 950) return RADAR_CUE_DARK;
+  if (elapsed_ms < RADAR_BLINK_END_MS) {
+    return elapsed_ms % RADAR_CUE_PERIOD_MS < RADAR_CUE_PERIOD_MS / 2
+      ? RADAR_CUE_BLUE : RADAR_CUE_DARK;
+  }
   if (elapsed_ms < RADAR_FEEDBACK_END_MS) return RADAR_CUE_GREEN;
   return RADAR_CUE_FINISHED;
+}
+
+bool radar_cue_tone_due(uint32_t elapsed_ms, uint32_t duration_ms, uint32_t *next_ms) {
+  if (!next_ms || elapsed_ms >= RADAR_FEEDBACK_END_MS || elapsed_ms < *next_ms) return false;
+  /* Derive every beat from the encounter time. Skip missed beats instead of
+   * playing a burst after a busy BLE transfer. Leave silence for long tones. */
+  uint32_t period = duration_ms <= RADAR_CUE_PERIOD_MS / 2 ? RADAR_CUE_PERIOD_MS : 2 * RADAR_CUE_PERIOD_MS;
+  uint32_t offset = elapsed_ms % period;
+  *next_ms = elapsed_ms - offset + period;
+  return offset < 100u && duration_ms > 0 && duration_ms <= RADAR_FEEDBACK_END_MS - elapsed_ms;
 }
 
 bool radar_config_valid(const radar_config_t *c) {

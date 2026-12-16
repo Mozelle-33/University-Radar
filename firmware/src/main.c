@@ -33,7 +33,7 @@
 #define LED_GREEN 26
 #define LED_BLUE 27
 #ifdef RADAR_USB_DEBUG
-#define FIRMWARE_VERSION "0.1.5-zephyr-usb"
+#define FIRMWARE_VERSION "0.1.6-zephyr-usb"
 BUILD_ASSERT(CONFIG_BT_MAX_PAIRED == 2 && !IS_ENABLED(CONFIG_BT_KEYS_OVERWRITE_OLDEST),
              "Preserve the original bond when enrolling a second client");
 #else
@@ -82,8 +82,8 @@ static radar_record_t page[8];
 static usb_bench_t usb_bench = { .last_rssi = -127 };
 static uint8_t test_adv_payload[USB_BENCH_ADV_LENGTH];
 static bool usb_ready, green_ready;
-static bool cue_active, second_tone;
-static uint32_t cue_started, saved_cues, nearby_reports;
+static bool cue_active;
+static uint32_t cue_started, next_tone_ms, saved_cues, nearby_reports;
 #endif
 
 static uint32_t epoch_now(void) { return epoch_base ? epoch_base + (uint32_t)((k_uptime_get() - epoch_uptime) / 1000) : 0; }
@@ -131,25 +131,27 @@ static bool match_feedback(void) {
 #ifdef RADAR_USB_DEBUG
 /* The longer cue is reserved for a real encounter committed to NVS. The
  * separate RAM-only radio test retains its original single short pulse. */
-static void start_saved_cue(void) {
-  cue_started = k_uptime_get_32();
-  cue_active = true;
-  saved_cues++;
-  led(LED_GREEN, false);
-  led(LED_BLUE, true);
-  second_tone = radar_buzzer_config()->on_match && radar_buzzer_start();
-}
 static void poll_saved_cue(void) {
   if (!cue_active) return;
   uint32_t elapsed = k_uptime_get_32() - cue_started;
   radar_cue_t cue = radar_saved_cue(elapsed);
   led(LED_BLUE, cue == RADAR_CUE_BLUE);
   led(LED_GREEN, cue == RADAR_CUE_GREEN);
-  if (second_tone && elapsed >= RADAR_SECOND_PULSE_MS) {
-    second_tone = false;
-    if (cue == RADAR_CUE_BLUE && radar_buzzer_config()->on_match) radar_buzzer_start();
+  const struct radar_buzzer_config *sound = radar_buzzer_config();
+  if (sound->on_match && radar_cue_tone_due(elapsed, sound->duration_ms, &next_tone_ms)) {
+    radar_buzzer_start();
   }
   cue_active = cue != RADAR_CUE_FINISHED;
+}
+static void start_saved_cue(void) {
+  /* A second peer may be stored during a cue. Keep the existing sequence
+   * bounded to ten seconds rather than continually restarting the buzzer. */
+  if (cue_active) return;
+  cue_started = k_uptime_get_32();
+  cue_active = true;
+  saved_cues++;
+  next_tone_ms = radar_buzzer_config()->on_match ? 0 : RADAR_FEEDBACK_END_MS;
+  poll_saved_cue();
 }
 #endif
 
@@ -299,6 +301,9 @@ static int send_response(struct bt_conn *conn, uint16_t id) {
     for (unsigned int retry = 0; retry < 60; retry++) {
       result = bt_gatt_notify(conn, notify, frame, length);
       if (result != -ENOMEM && result != -EAGAIN) break;
+#ifdef RADAR_USB_DEBUG
+      poll_saved_cue();
+#endif
       k_sleep(K_MSEC(10));
     }
     if (result) break;
@@ -557,7 +562,7 @@ static void handle_usb_command(const struct json_request *request) {
     if (bench_running() || !radar_buzzer_start()) { error_reply("buzzer_busy"); return; }
     usb_buzzer_response();
   } else if (!strcmp(request->cmd, "stopBuzzer")) {
-    second_tone = false;
+    next_tone_ms = RADAR_FEEDBACK_END_MS;
     radar_buzzer_stop();
     usb_buzzer_response();
   } else if (!strcmp(request->cmd, "diagnostics")) {

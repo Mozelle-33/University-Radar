@@ -835,3 +835,32 @@ BLE transport and preferences errors, the production build, Capacitor
 sync and the protocol dictionary check. The original phone builds were
 used for the physical control. Reopening the updated app on each iPhone
 and on a physical Android device still needs on-device verification.
+
+## Ten-second saved-encounter cue, 16 December 2026
+
+The two no-COB cards were updated to USB 0.1.6. A successful ordinary
+encounter write starts a ten-second sequence. The first five seconds
+have ten blue flashes at 2 Hz, followed by five seconds of steady green.
+The default is twenty 100 ms chirps at half-second intervals. Longer
+configured tones use a one-second interval. The sound switch and stop
+command remain independent of the LEDs. A second saved encounter during
+the cue does not extend it. Bench mode retains its separate indicator.
+
+Before the update each physical card had one stored encounter. We
+backed up both boards and compared the complete 512 KiB Flash readbacks
+with the 161,628-byte application and previous contents outside its
+40 pages. Segmented retries recovered intermittent SWD errors. Both
+boards passed verification, including FICR and UICR.
+
+Card A retained its original phone bond, AI profile and one encounter.
+Its clock was restored over USB. At the owner's request we subsequently
+cleared only card B's 24 KiB settings partition, verified it blank before
+boot, and checked zero bonds, zero tags and zero records at startup.
+Both cards reported the new firmware, enabled automatic sound and no
+radio, storage or buzzer fault.
+
+Timing assertions cover the 5-second boundary, ten-second cutoff,
+missed beats, cancellation and long-tone spacing. The C suite,
+ten USB host tests, dictionary check and three ARM image checks passed.
+No synthetic match was sent. Physical light and sound timing for 0.1.6
+remains for the next real encounter during recording.

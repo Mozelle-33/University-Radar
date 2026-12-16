@@ -11,12 +11,14 @@
 #define RADAR_DWELL_WINDOW_MS 5000
 #define RADAR_DWELL_MIN_MS 2000
 #define RADAR_TRACKED_PEERS 8
-#define RADAR_SECOND_PULSE_MS 550
-#define RADAR_FEEDBACK_END_MS 3150
+#define RADAR_BLINK_END_MS 5000u
+#define RADAR_FEEDBACK_END_MS 10000u
+#define RADAR_CUE_PERIOD_MS 500u
 typedef enum {
   RADAR_CUE_FINISHED, RADAR_CUE_BLUE, RADAR_CUE_DARK, RADAR_CUE_GREEN
 } radar_cue_t;
 radar_cue_t radar_saved_cue(uint32_t elapsed_ms);
+bool radar_cue_tone_due(uint32_t elapsed_ms, uint32_t duration_ms, uint32_t *next_ms);
 typedef struct {
   uint32_t revision;
   uint32_t expires_at;

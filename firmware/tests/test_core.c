@@ -6,21 +6,38 @@
 static radar_store_t store;
 static void test_saved_cue(void) {
   unsigned int blue = 0, green = 0, pulses = 0;
+  uint32_t next = 0, tones = 0;
   radar_cue_t last = RADAR_CUE_FINISHED;
-  for (uint32_t ms = 0; ms < RADAR_FEEDBACK_END_MS; ++ms) {
+  for (uint32_t ms = 0; ms < 10000; ++ms) {
     radar_cue_t current = radar_saved_cue(ms);
-    assert(current != RADAR_CUE_FINISHED);
+    assert(current == (ms >= 5000 ? RADAR_CUE_GREEN :
+           ms % 500 < 250 ? RADAR_CUE_BLUE : RADAR_CUE_DARK));
     blue += current == RADAR_CUE_BLUE;
     green += current == RADAR_CUE_GREEN;
     pulses += current == RADAR_CUE_BLUE && current != last;
+    if (radar_cue_tone_due(ms, 100, &next)) {
+      assert(ms == tones * 500);
+      assert(!radar_cue_tone_due(ms, 100, &next));
+      tones++;
+    }
     last = current;
   }
-  assert(pulses == 2 && blue == 520 && green == 2200);
-  assert(radar_saved_cue(0) == RADAR_CUE_BLUE);
-  assert(radar_saved_cue(RADAR_SECOND_PULSE_MS) == RADAR_CUE_BLUE);
-  assert(radar_saved_cue(RADAR_FEEDBACK_END_MS) == RADAR_CUE_FINISHED);
+  assert(pulses == 10 && blue == 2500 && green == 5000 && tones == 20);
+  assert(next == 10000 && !radar_cue_tone_due(10000, 100, &next));
+  assert(radar_saved_cue(10000) == RADAR_CUE_FINISHED);
   assert(radar_saved_cue(UINT32_MAX) == RADAR_CUE_FINISHED);
-  puts("PASS: two separate blue pulses, steady green, then off");
+  next = 0;
+  assert(radar_cue_tone_due(0, 100, &next));
+  assert(!radar_cue_tone_due(1870, 100, &next));
+  assert(next == 2000 && radar_cue_tone_due(2015, 100, &next));
+  next = RADAR_FEEDBACK_END_MS;
+  assert(!radar_cue_tone_due(2500, 100, &next));
+  next = tones = 0;
+  for (uint32_t ms = 0; ms <= 10000; ms += 20) {
+    tones += radar_cue_tone_due(ms, 500, &next);
+  }
+  assert(tones == 10);
+  puts("PASS: 5 s blinking, 5 s steady, 20 short tones, mute and missed beats");
 }
 static void test_phone_admission(void) {
   for (size_t capacity = 1; capacity <= 2; ++capacity) {

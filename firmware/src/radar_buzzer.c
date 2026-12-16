@@ -17,7 +17,7 @@ BUILD_ASSERT(sizeof(struct radar_buzzer_config) == 16, "Keep the buzzer settings
 /* EasyDMA reads the sample from RAM. Bit 15 selects active-high pulses. */
 static nrf_pwm_values_common_t sample;
 static struct radar_buzzer_config configuration = {
-  .frequency_hz = 4000, .duration_ms = 100, .duty_permille = 125
+  .frequency_hz = 4000, .duration_ms = 100, .duty_permille = 125, .on_match = 1
 };
 static struct radar_buzzer_status status;
 static int64_t stop_deadline;
