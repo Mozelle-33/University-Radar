@@ -653,6 +653,24 @@ button:not(:disabled):active { transform: scale(.97); }
   border-radius: inherit;
 }
 .dialog-content header h2 { font-weight: 650; }
+.card-setup {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: linear-gradient(145deg, #f5f0ff, #ecebff);
+  border: 1px solid #e1d8ff;
+  border-radius: 18px;
+  margin-block: 8px 14px;
+}
+.card-setup .task-hint { margin: 0; line-height: 1.6; }
+.card-setup button.outline {
+  min-height: 48px;
+  margin: 0;
+  background: #ffffffdf;
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+.card-setup button.outline:enabled:active { background: #e4dcfa; }
 .dialog-content[aria-hidden="true"] {
   position: absolute;
   inset: 0;

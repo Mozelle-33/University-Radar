@@ -72,6 +72,7 @@ import { englishLabel, getLanguage, setLanguage, t } from "./i18n";
 import { STUDY_MODE } from "./study";
 import { Brand, CardArtwork, Contours, RadarLens } from "./CardArtwork";
 import { useAppleGlass } from "./appleGlass";
+import { personalCard, type CardLink, type SetupCard } from "./ble/pairedCard";
 import {
   bluetoothAvailability,
   RadarBleClient,
@@ -81,6 +82,7 @@ import {
 type Tab = "radar" | "encounters" | "network" | "profile";
 type Dialog =
   | "device"
+  | "changeCard"
   | "intent"
   | "privacy"
   | "reset"
@@ -98,6 +100,7 @@ const NAV = [
 const FIELD_LIST: Field[] = ["name", "major", "contact"];
 const TAG_GROUPS = ["兴趣", "专业", "研究", "职业"] as const;
 const NATIVE_LAYOUT = Capacitor.isNativePlatform() && !STUDY_MODE;
+const PHONE_LINK = NATIVE_LAYOUT && ["ios", "android"].includes(Capacitor.getPlatform());
 
 function Modal({
   title,
@@ -632,6 +635,10 @@ export default function App() {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deviceError, setDeviceError] = useState("");
+  const [link, setLink] = useState<CardLink | null>(null);
+  const [linkState, setLinkState] = useState<"loading" | "ready" | "error">(PHONE_LINK ? "loading" : "ready");
+  const [candidates, setCandidates] = useState<SetupCard[]>([]);
+  const scan = useRef<AbortController | null>(null);
   const [syncedRevision, setSyncedRevision] = useState(0);
   const [confirmedDiscovery, setConfirmedDiscovery] = useState<boolean | null>(
     null,
@@ -651,7 +658,27 @@ export default function App() {
       setConfirmedDiscovery(null);
       setLastSync(null);
       setHasMore(false);
+    }, PHONE_LINK ? personalCard : undefined);
+  useEffect(() => {
+    if (!PHONE_LINK) return;
+    let disposed = false;
+    void personalCard.read().then((saved) => {
+      if (!disposed) {
+        setLink(saved);
+        setLinkState("ready");
+      }
+    }).catch(() => {
+      if (!disposed) setLinkState("error");
     });
+    return () => { disposed = true; };
+  }, []);
+  useEffect(() => {
+    if (dialog !== "device") {
+      scan.current?.abort();
+      setCandidates([]);
+    }
+    return () => scan.current?.abort();
+  }, [dialog]);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(id);
@@ -702,6 +729,7 @@ export default function App() {
   }
   const profile = state.profile,
     isDemo = state.source === "demo";
+  const myCard = link ? `${t("我的雷达卡")} · ${link.serialNumber.slice(-4)}` : null;
   const pauseReason = discoveryPauseReason(profile, now);
   const active = pauseReason === null;
   const pauseHint = pauseReason === "tags" ? t("请在「我的」中选择至少一个标签并保存资料与规则。")
@@ -765,23 +793,70 @@ export default function App() {
       {device ? t("同步设备") : t("连接设备")}
     </button>
   );
-  async function connect() {
+  async function findCard() {
+    if (!PHONE_LINK || link || busy || linkState !== "ready") return;
+    const controller = new AbortController();
+    scan.current = controller;
+    setCandidates([]);
+    setDeviceError("");
+    setBusy(true);
+    try {
+      const cards = await client.current!.findSetupCards(controller.signal);
+      if (!controller.signal.aborted) setCandidates(cards);
+    } catch (e) {
+      if (!controller.signal.aborted) setDeviceError(e instanceof Error ? e.message : t("未找到卡片，请重试。"));
+    } finally {
+      scan.current = null;
+      setBusy(false);
+    }
+  }
+  async function changeCard() {
+    if (!PHONE_LINK || device || busy) return;
     setBusy(true);
     setDeviceError("");
     try {
-      const result = await client.current!.connect();
+      await personalCard.clear();
+      setLink(null);
+      setLinkState("ready");
+      setCandidates([]);
+    } catch (e) {
+      setDeviceError(e instanceof Error ? e.message : t("无法移除本机配对记录，请重试。"));
+    } finally {
+      setBusy(false);
+      setDialog("device");
+    }
+  }
+  async function connect(choice?: SetupCard) {
+    if (busy || device || linkState !== "ready") return;
+    setBusy(true);
+    setDeviceError("");
+    try {
+      const result = await client.current!.connect(choice);
       if (client.current?.device?.deviceId !== result.id)
         throw new Error(t("设备连接已断开，请重新连接。"));
       setDevice(result);
+      if (PHONE_LINK && result.status.serialNumber) {
+        setLink({ deviceId: result.id, serialNumber: result.status.serialNumber });
+        setCandidates([]);
+      }
       setSyncedRevision(0);
       setConfirmedDiscovery(null);
       setLastSync(null);
       setHasMore(false);
       notify(t("设备已连接，点击同步写入设置"));
     } catch (e) {
+      if (PHONE_LINK) {
+        setCandidates([]);
+        try {
+          setLink(await personalCard.read());
+        } catch {
+          setLinkState("error");
+        }
+      }
       setDeviceError(
         e instanceof Error ? e.message : t("连接失败，请检查蓝牙权限。"),
       );
+      if (PHONE_LINK) setDialog("device");
     } finally {
       setBusy(false);
     }
@@ -842,8 +917,18 @@ export default function App() {
       setBusy(false);
     }
   }
-  async function reset(next: AppState) {
+  async function reset(next: AppState, clearPhoneLink = false) {
     await client.current!.disconnect().catch(() => {});
+    if (clearPhoneLink && PHONE_LINK) {
+      try {
+        await personalCard.clear();
+        setLink(null);
+        setLinkState("ready");
+      } catch {
+        notify(t("无法移除本机配对记录，请重试。"));
+        return;
+      }
+    }
     cursors.current = {};
     setLastSync(null);
     setHasMore(false);
@@ -1145,7 +1230,7 @@ export default function App() {
                     <strong>
                       {isDemo
                         ? t("Radar One · 演示设备")
-                        : (device?.name ?? t("连接你的 Radar One"))}
+                        : (myCard ?? device?.name ?? t("连接你的 Radar One"))}
                     </strong>
                     <span className="device-state">
                       {isDemo ? (
@@ -1171,7 +1256,7 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  {!isDemo && device && (
+                  {!isDemo && device && !PHONE_LINK && (
                     <p className="device-serial">
                       {t("设备编号：")}
                       {device.status.serialNumber ?? t("旧版固件未提供")}
@@ -1181,7 +1266,7 @@ export default function App() {
                     className={NATIVE_LAYOUT ? "primary full" : "outline full"}
                     disabled={busy}
                     onClick={() =>
-                      isDemo || device ? void sync() : setDialog("device")
+                      isDemo || device ? void sync() : link ? void connect() : setDialog("device")
                     }
                   >
                     <RefreshCw size={15} className={busy ? "spinning" : ""} />
@@ -1191,7 +1276,7 @@ export default function App() {
                         : t("模拟同步")
                       : device
                         ? syncLabel
-                        : t("连接设备")}
+                        : link ? busy ? t("正在连接…") : t("连接我的卡") : t("连接设备")}
                   </button>
                   <small className="device-foot">
                     {lastSync
@@ -1760,6 +1845,20 @@ export default function App() {
 
   function renderDialog() {
     return <>
+      {dialog === "changeCard" && (
+        <Modal title={t("重新识别雷达卡？")} onClose={closeDialog}>
+          {myCard && <strong>{myCard}</strong>}
+          <p className="subtle">
+            {t("本机将移除记住的卡片编号，下次连接需重新选择。系统蓝牙配对、卡片配置和相遇记录都会保留。")}
+          </p>
+          <button className="outline full" disabled={busy} onClick={() => setDialog("device")}>
+            {t("取消")}
+          </button>
+          <button className="danger full" disabled={busy} onClick={() => void changeCard()}>
+            {t("确认重新识别")}
+          </button>
+        </Modal>
+      )}
       {dialog === "device" && (
         <Modal title={t("我的 nRF52832 雷达")} onClose={closeDialog}>
           <div className="note">
@@ -1772,7 +1871,7 @@ export default function App() {
                 : t(bluetoothAvailability().note)}
             </span>
           </div>
-          {!isDemo && !device && (
+          {!isDemo && !device && !PHONE_LINK && (
             <p className="task-hint">
               {t(
                 "给雷达上电并进入配对模式，允许蓝牙访问，选择设备后同步设置与记录。",
@@ -1787,14 +1886,18 @@ export default function App() {
               <h3>
                 {isDemo
                   ? t("Radar One · 演示设备")
-                  : (device?.name ?? t("尚未连接设备"))}
+                  : (myCard ?? device?.name ?? t("尚未连接设备"))}
               </h3>
               <p>
                 {isDemo
                   ? t("模拟电量 72% · 固件未连接")
                   : device
                     ? `${t("固件")} ${device.status.firmware} ${t("· 估算电量")} ${device.status.battery}%`
-                    : t("请给设备通电，并让其进入配置窗口。")}
+                    : link
+                      ? t("只连接这张卡，不搜索其他雷达。")
+                      : PHONE_LINK
+                        ? t("首次识别时只显示带编号的雷达卡。")
+                        : t("请给设备通电，并让其进入配置窗口。")}
               </p>
             </div>
           </div>
@@ -1803,13 +1906,32 @@ export default function App() {
               <div>
                 <strong>{t("设备编号")}</strong>
                 <p className="device-serial">
-                  {device.status.serialNumber ??
-                    t("旧版固件未提供，请升级固件")}
+                  {link ? `UR ···· ${link.serialNumber.slice(-4)}` :
+                    device.status.serialNumber ?? t("旧版固件未提供，请升级固件")}
                 </p>
               </div>
             </div>
           )}
-          {deviceError && (
+          {!isDemo && PHONE_LINK && !device && !link && linkState === "ready" && (
+            <div className="card-setup">
+              <p className="task-hint">
+                {t("首次使用或升级后，请只短按目标卡的 RST，60 秒内查找并核对尾号。连接后同步一次以恢复校时。")}
+              </p>
+              {candidates.map((card) => (
+                <button type="button" key={card.deviceId} className="outline full"
+                  disabled={busy} onClick={() => void connect(card)}>
+                  <Bluetooth size={18} />
+                  {t("连接并记住")} · UR{card.suffix}
+                </button>
+              ))}
+            </div>
+          )}
+          {!isDemo && PHONE_LINK && linkState === "error" && (
+            <p role="alert" className="error-message">
+              {t("无法读取本机配对记录。请重试，或手动重新识别卡片。")}
+            </p>
+          )}
+          {deviceError && linkState !== "error" && (
             <div role="alert" className="error-message">
               {t(deviceError)}
             </div>
@@ -1877,6 +1999,24 @@ export default function App() {
               >
                 {t("断开连接")}
               </button>
+            </>
+          ) : PHONE_LINK ? (
+            <>
+              {linkState !== "error" && (
+                <button className="primary full" disabled={busy || linkState !== "ready"}
+                  onClick={() => link ? void connect() : void findCard()}>
+                  <Bluetooth size={16} />
+                  {linkState === "loading" ? t("正在读取配对记录…")
+                    : busy ? scan.current ? t("正在查找卡片…") : t("正在连接…")
+                    : link ? t("连接我的卡") : candidates.length ? t("重新查找") : t("查找带编号的卡")}
+                </button>
+              )}
+              {(link || linkState === "error") && (
+                <button type="button" className="text-button" disabled={busy}
+                  onClick={() => setDialog("changeCard")}>
+                  {t("更换或重新识别卡片")}
+                </button>
+              )}
             </>
           ) : (
             <button
@@ -1996,7 +2136,7 @@ export default function App() {
           <button
             disabled={busy}
             className="danger full"
-            onClick={() => void reset(initialState())}
+            onClick={() => void reset(initialState(), true)}
           >
             {t("确认清除本机数据")}
           </button>

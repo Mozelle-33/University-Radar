@@ -800,3 +800,38 @@ client build, Capacitor sync and Android signature verification passed.
 The phones used their existing app builds. The updated interface and
 the visible timing and sound of a new persisted encounter still require
 physical acceptance.
+
+## Remembered mobile card and field control, 16 December 2026
+
+The two iPhones connected to their respective no-COB cards. The second
+phone reconnected over an encrypted session after the firmware update
+and synchronized the clock and photography profile. With both clients
+disconnected, the cards ran ordinary discovery in student mode with a
+one-tag threshold. In a 12.36-second observation each counted eight
+ordinary nearby reports. The AI and photography profiles produced zero
+new records, zero saved-encounter cues and zero completed tones on both
+cards. These are report counts, not distinct peers. A same-tag run was
+reserved for filming. The temporary pause used to check the second
+card's setup name was reversed, retaining its photography tag.
+
+In the previous iOS chooser both active cards appeared as UR-Radar.
+The native apps now show only numbered setup advertisements for the
+first selection. They save one platform device identifier and the
+verified serial in Capacitor Preferences after encrypted status succeeds.
+Later connections request only this identifier and verify the full serial
+before sync. A missing card, invalid preference or identity mismatch
+does not fall back to the public chooser. The Android app also checks
+the system bond. The web chooser and the anonymous radio payload remain
+unchanged.
+
+The mobile UI masks the serial and provides an explicit confirmation
+before changing the remembered card. This keeps the hardware bond and
+encounter histories intact. Existing installations require one numbered
+setup after upgrading because they did not persist the previous selection.
+No board identifiers, private backups or connection traces are published.
+
+Local validation covered npm ci, 60 client tests including simulated
+BLE transport and preferences errors, the production build, Capacitor
+sync and the protocol dictionary check. The original phone builds were
+used for the physical control. Reopening the updated app on each iPhone
+and on a physical Android device still needs on-device verification.

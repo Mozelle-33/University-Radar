@@ -80,6 +80,7 @@ describe("Chinese and English application language", () => {
     expect(unwrapped).toEqual([]);
     for (const path of [
       "./ble/client.ts",
+      "./ble/pairedCard.ts",
       "./ble/protocol.ts",
       "./storage.ts",
     ]) {

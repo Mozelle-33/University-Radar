@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   initialize: vi.fn(),
+  platform: vi.fn(),
+  isBonded: vi.fn(),
+  getDevices: vi.fn(),
+  requestLEScan: vi.fn(),
+  stopLEScan: vi.fn(),
   requestDevice: vi.fn(),
   connect: vi.fn(),
   disconnect: vi.fn(),
@@ -9,9 +14,11 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("@capacitor-community/bluetooth-le", () => ({ BleClient: fake }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => true },
+  Capacitor: { isNativePlatform: () => true, getPlatform: fake.platform },
 }));
+vi.mock("@capacitor/preferences", () => ({ Preferences: {} }));
 import { RadarBleClient } from "./client";
+import type { CardLink } from "./pairedCard";
 import { frameMessage } from "./protocol";
 import { demoState } from "../domain";
 
@@ -25,6 +32,11 @@ beforeEach(() => {
   fragments = [];
   requests = [];
   fake.initialize.mockResolvedValue(undefined);
+  fake.platform.mockReturnValue("ios");
+  fake.isBonded.mockResolvedValue(true);
+  fake.getDevices.mockResolvedValue([]);
+  fake.requestLEScan.mockResolvedValue(undefined);
+  fake.stopLEScan.mockResolvedValue(undefined);
   fake.requestDevice.mockResolvedValue({
     deviceId: "test-device",
     name: "UR-Radar",
@@ -86,6 +98,175 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.useRealTimers());
+
+describe("one remembered card per phone", () => {
+  const selected = { deviceId: "phone-card-a", suffix: "ABCDEF" };
+  const first = { deviceId: selected.deviceId, serialNumber: "UR-0123456789ABCDEF" };
+  const other = { deviceId: "phone-card-b", serialNumber: "UR-9876543210ABCDEF" };
+  const status = (serialNumber: string | undefined) => ({
+    ok: true, protocolVersion: 1, dictionaryVersion: 1, firmware: "test", battery: 80, serialNumber,
+  });
+  function registry(initial: CardLink | null) {
+    let current = initial;
+    return {
+      read: vi.fn(async () => current),
+      save: vi.fn(async (card: CardLink) => { current = card; }),
+      clear: vi.fn(async () => { current = null; }),
+    };
+  }
+  it("uses the advertised setup number, hides generic aliases and remembers only after live status", async () => {
+    vi.useFakeTimers();
+    const links = registry(null);
+    const client = new RadarBleClient(undefined, links);
+    fake.requestLEScan.mockImplementationOnce(async (_, scan) => {
+      scan({ device: { deviceId: other.deviceId, name: "URABCDEF" }, localName: "UR-Radar" });
+      for (let i = 0; i < 2; i++) {
+        scan({ device: { deviceId: first.deviceId, name: "UR-Radar" }, localName: "URABCDEF" });
+      }
+    });
+    const result = client.findSetupCards(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await result).toEqual([selected]);
+    expect(fake.stopLEScan).toHaveBeenCalledOnce();
+    expect(links.save).not.toHaveBeenCalled();
+    reply = () => status(first.serialNumber);
+    await client.connect(selected);
+    expect(links.save).toHaveBeenCalledWith(first);
+    expect(fake.initialize).toHaveBeenCalledOnce();
+    expect(requests.map((r) => r.cmd)).toEqual(["status"]);
+    await client.disconnect();
+    expect(await links.read()).toEqual(first);
+  });
+  it("reopens only the saved system ID after restart even when two cards have the same name", async () => {
+    const links = registry(first);
+    const client = new RadarBleClient(undefined, links);
+    fake.getDevices.mockResolvedValue([other, first].map(({ deviceId }) => ({ deviceId, name: "UR-Radar" })));
+    reply = () => status(first.serialNumber);
+    await expect(client.connect()).resolves.toMatchObject({ id: first.deviceId });
+    expect(fake.getDevices).toHaveBeenCalledWith([first.deviceId]);
+    expect(fake.connect).toHaveBeenCalledWith(first.deviceId, expect.any(Function));
+    expect(fake.requestDevice).not.toHaveBeenCalled();
+    expect(fake.requestLEScan).not.toHaveBeenCalled();
+    expect(links.save).not.toHaveBeenCalled();
+    await client.disconnect();
+    await expect(client.findSetupCards(new AbortController().signal)).rejects.toThrow("只能连接该卡");
+    await expect(client.connect({ ...selected, deviceId: other.deviceId })).rejects.toThrow("只能连接该卡");
+    expect(fake.connect).toHaveBeenCalledOnce();
+  });
+  it("never scans or opens a fallback picker when only another device is present", async () => {
+    const client = new RadarBleClient(undefined, registry(first));
+    fake.getDevices.mockResolvedValue([{ deviceId: other.deviceId, name: "UR-Radar" }]);
+    await expect(client.connect()).rejects.toThrow("未找到本机已配对的卡");
+    expect(fake.connect).not.toHaveBeenCalled();
+    expect(fake.requestDevice).not.toHaveBeenCalled();
+    expect(fake.requestLEScan).not.toHaveBeenCalled();
+  });
+  it("keeps the original selection if the remembered peripheral is offline", async () => {
+    const links = registry(first);
+    fake.getDevices.mockResolvedValue([first]);
+    fake.connect.mockRejectedValueOnce(new Error("timeout"));
+    await expect(new RadarBleClient(undefined, links).connect()).rejects.toThrow("未找到本机已配对的卡");
+    expect(await links.read()).toEqual(first);
+    expect(fake.requestDevice).not.toHaveBeenCalled();
+    expect(fake.requestLEScan).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+  });
+  it.each([undefined, other.serialNumber])("checks the complete serial on reconnect, including when the short number matches (%s)", async (serial) => {
+    const links = registry(first);
+    const client = new RadarBleClient(undefined, links);
+    fake.getDevices.mockResolvedValue([first]);
+    reply = () => status(serial);
+    await expect(client.connect()).rejects.toThrow("编号不符");
+    expect(fake.disconnect).toHaveBeenCalledWith(first.deviceId);
+    expect(requests.map((r) => r.cmd)).toEqual(["status"]);
+    expect(client.device).toBeNull();
+    expect(await links.read()).toEqual(first);
+  });
+  it("does not replace a lost Android bond or attempt a new one automatically", async () => {
+    fake.platform.mockReturnValue("android");
+    fake.getDevices.mockResolvedValue([first]);
+    fake.isBonded.mockResolvedValue(false);
+    await expect(new RadarBleClient(undefined, registry(first)).connect()).rejects.toThrow("未找到原配对");
+    expect(fake.connect).not.toHaveBeenCalled();
+    expect(fake.requestDevice).not.toHaveBeenCalled();
+  });
+  it("rejects two setup advertisements with the same suffix before making a connection", async () => {
+    vi.useFakeTimers();
+    const client = new RadarBleClient(undefined, registry(null));
+    fake.requestLEScan.mockImplementationOnce(async (_, scan) => {
+      for (const card of [first, other]) scan({ device: card, localName: "URABCDEF" });
+    });
+    const check = expect(client.findSetupCards(new AbortController().signal)).rejects.toThrow("短编号相同");
+    await vi.advanceTimersByTimeAsync(4000);
+    await check;
+    expect(fake.stopLEScan).toHaveBeenCalledOnce();
+    expect(fake.connect).not.toHaveBeenCalled();
+  });
+  it("refuses a changed setup number before persisting a selection", async () => {
+    const links = registry(null);
+    reply = () => status(first.serialNumber);
+    const client = new RadarBleClient(undefined, links);
+    await expect(client.connect({ ...selected, suffix: "000000" })).rejects.toThrow("编号不符");
+    expect(links.save).not.toHaveBeenCalled();
+    expect(client.device).toBeNull();
+  });
+  it("does not use a generic picker or write a profile on a preferences failure", async () => {
+    const links = registry(null);
+    const client = new RadarBleClient(undefined, links);
+    links.read.mockRejectedValueOnce(new Error("unreadable"));
+    await expect(client.connect()).rejects.toThrow("unreadable");
+    expect(fake.requestDevice).not.toHaveBeenCalled();
+    expect(fake.connect).not.toHaveBeenCalled();
+    links.save.mockRejectedValueOnce(new Error("storage"));
+    reply = () => status(first.serialNumber);
+    await expect(client.connect(selected)).rejects.toThrow("storage");
+    expect(fake.disconnect).toHaveBeenCalledWith(first.deviceId);
+    expect(requests.map(r => r.cmd)).toEqual(["status"]);
+  });
+  it("stops when a local selection changes before sync", async () => {
+    const links = registry(first);
+    fake.getDevices.mockResolvedValue([first]);
+    reply = () => status(first.serialNumber);
+    const client = new RadarBleClient(undefined, links);
+    await client.connect();
+    await links.save(other);
+    await expect(client.configure(demoState().profile, 1)).rejects.toThrow("编号不符");
+    await expect(client.encounters("")).rejects.toThrow("编号不符");
+    expect(requests.map((r) => r.cmd)).toEqual(["status"]);
+    expect(client.device).toBeNull();
+  });
+  it("discards queued callbacks from a previous connection", async () => {
+    const links = registry(first);
+    const client = new RadarBleClient(undefined, links);
+    fake.getDevices.mockResolvedValue([first]);
+    reply = () => status(first.serialNumber);
+    await client.connect();
+    const late = onDisconnect;
+    await client.disconnect();
+    await client.connect();
+    late();
+    expect(client.device?.deviceId).toBe(first.deviceId);
+    await client.disconnect();
+  });
+  it("rejects a generic-only scan and releases the scanner on cancellation", async () => {
+    vi.useFakeTimers();
+    const client = new RadarBleClient(undefined, registry(null));
+    fake.requestLEScan.mockImplementationOnce(async (_, scan) => {
+      scan({ device: { deviceId: first.deviceId, name: "UR-Radar" }, localName: "UR-Radar" });
+      scan({ device: { deviceId: other.deviceId, name: "UR-Radar" } });
+    });
+    const result = expect(client.findSetupCards(new AbortController().signal)).rejects.toThrow("未找到带编号");
+    await vi.advanceTimersByTimeAsync(4000);
+    await result;
+    const controller = new AbortController();
+    const cancelled = client.findSetupCards(controller.signal);
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    expect(await cancelled).toEqual([]);
+    expect(fake.stopLEScan).toHaveBeenCalledTimes(2);
+    expect(fake.connect).not.toHaveBeenCalled();
+  });
+});
 
 describe("real BLE adapter contract", () => {
   it("explains missing native BLE without opening a device chooser", async () => {

@@ -1,5 +1,6 @@
 import { BleClient, type BleDevice } from "@capacitor-community/bluetooth-le";
 import { Capacitor } from "@capacitor/core";
+import { scanSetupCards, type CardLink, type LinkStore, type SetupCard } from "./pairedCard";
 import {
   canDiscover,
   isEncounter,
@@ -63,8 +64,13 @@ export class RadarBleClient {
     }
   >();
   private busy = false;
+  private initialized = false;
+  private session = 0;
+  private verified: CardLink | null = null;
   private closed = () => {
+    this.session++;
     this.device = null;
+    this.verified = null;
     this.assembler.reset();
     for (const pending of this.waiting.values()) {
       clearTimeout(pending.timer);
@@ -73,12 +79,16 @@ export class RadarBleClient {
     this.waiting.clear();
     this.onDisconnect?.();
   };
-  constructor(private onDisconnect?: () => void) {}
-  async connect(): Promise<{ name: string; id: string; status: DeviceStatus }> {
+  constructor(private onDisconnect?: () => void, private links?: LinkStore) {}
+  private async initialize() {
+    // Reinitializing the iOS plugin replaces its central manager and loses the
+    // peripherals just found during setup.
+    if (this.initialized) return;
     if (!bluetoothAvailability().available)
       throw new Error(bluetoothAvailability().note);
     try {
       await BleClient.initialize({ androidNeverForLocation: true });
+      this.initialized = true;
     } catch (error) {
       if (
         error instanceof Error &&
@@ -89,15 +99,55 @@ export class RadarBleClient {
         );
       throw error;
     }
-    const device = await BleClient.requestDevice({ services: [SERVICE] });
+  }
+  async findSetupCards(signal: AbortSignal): Promise<SetupCard[]> {
+    if (!this.links || await this.links.read()) throw new Error("本机已记住一张卡，只能连接该卡。");
+    await this.initialize();
+    return scanSetupCards(signal);
+  }
+  private async selectDevice(saved: CardLink | null, choice?: SetupCard): Promise<BleDevice> {
+    if (!this.links) return BleClient.requestDevice({ services: [SERVICE] });
+    if (saved) {
+      if (choice) throw new Error("本机已记住一张卡，只能连接该卡。");
+      const devices = await BleClient.getDevices([saved.deviceId]);
+      const match = devices.find((item) => item.deviceId === saved.deviceId);
+      if (!match) throw new Error("未找到本机已配对的卡。请检查供电和蓝牙后重试。");
+      if (Capacitor.getPlatform() === "android" && !(await BleClient.isBonded(saved.deviceId))) {
+        throw new Error("系统中未找到原配对。请在设备页重新识别卡片。");
+      }
+      return match;
+    }
+    if (!choice?.deviceId || !/^[0-9A-F]{6}$/.test(choice.suffix)) {
+      throw new Error("请先识别目标卡的编号。");
+    }
+    return { deviceId: choice.deviceId };
+  }
+  async connect(choice?: SetupCard): Promise<{ name: string; id: string; status: DeviceStatus }> {
+    if (this.device) throw new Error("请先断开当前连接。");
+    const saved = await this.links?.read() ?? null;
+    await this.initialize();
+    const device = await this.selectDevice(saved, choice);
+    const session = ++this.session;
+    const ensureCurrent = () => {
+      if (this.session !== session) throw new Error("设备连接已断开，请重新连接。");
+    };
     try {
-      await BleClient.connect(device.deviceId, this.closed);
+      try {
+        await BleClient.connect(device.deviceId, () => {
+          if (session === this.session) this.closed();
+        });
+      } catch (error) {
+        if (saved) throw new Error("未找到本机已配对的卡。请检查供电和蓝牙后重试。");
+        throw error;
+      }
+      ensureCurrent();
       this.device = device;
       await BleClient.startNotifications(
         device.deviceId,
         SERVICE,
         NOTIFY,
         (frame) => {
+          if (session !== this.session) return;
           try {
             const result = this.assembler.accept(frame);
             if (!result) return;
@@ -120,6 +170,22 @@ export class RadarBleClient {
         },
       );
       const status = await this.status();
+      ensureCurrent();
+      if (this.links) {
+        const serial = status.serialNumber;
+        if (!serial || (saved ? serial !== saved.serialNumber : serial.slice(-6) !== choice?.suffix)) {
+          throw new Error("卡片编号不符，已断开，未同步任何配置或记录。");
+        }
+        const link = { deviceId: device.deviceId, serialNumber: serial };
+        if (!saved) {
+          if (Capacitor.getPlatform() === "android" && !(await BleClient.isBonded(device.deviceId))) {
+            throw new Error("系统尚未完成配对，请确认配对后重试。");
+          }
+          await this.links.save(link);
+          ensureCurrent();
+        }
+        this.verified = link;
+      }
       return {
         id: device.deviceId,
         // OS names can be cached from an older firmware. Use the live status.
@@ -130,16 +196,26 @@ export class RadarBleClient {
       };
     } catch (error) {
       await BleClient.disconnect(device.deviceId).catch(() => {});
-      this.closed();
+      if (this.session === session) this.closed();
       throw error;
     }
   }
   async disconnect() {
     const id = this.device?.deviceId;
+    const session = this.session;
     try {
       if (id) await BleClient.disconnect(id);
     } finally {
-      this.closed();
+      if (this.session === session) this.closed();
+    }
+  }
+  private async verifySelection() {
+    if (!this.links) return;
+    const saved = await this.links.read();
+    if (!saved || !this.verified || this.device?.deviceId !== saved.deviceId ||
+        this.verified.deviceId !== saved.deviceId || this.verified.serialNumber !== saved.serialNumber) {
+      await this.disconnect().catch(() => {});
+      throw new Error("卡片编号不符，已断开，未同步任何配置或记录。");
     }
   }
   private async command(body: unknown): Promise<Record<string, unknown>> {
@@ -218,6 +294,7 @@ export class RadarBleClient {
     };
   }
   async configure(profile: Profile, revision: number): Promise<boolean> {
+    if (this.links) await this.verifySelection();
     if (!validTags(profile.tags, "device"))
       throw new Error("设备不支持所选标签，请在设备空间重新选择。");
     const active = canDiscover(profile);
@@ -242,6 +319,7 @@ export class RadarBleClient {
     return active;
   }
   async encounters(cursor: string): Promise<EncounterPage> {
+    if (this.links) await this.verifySelection();
     const data = await this.command({ cmd: "encounters", cursor, limit: 8 });
     if (
       !Array.isArray(data.records) ||

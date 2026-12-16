@@ -341,6 +341,42 @@ const en: Record<string, string> = {
   断开连接: "Disconnect",
   "正在连接…": "Connecting…",
   选择并连接设备: "Choose and connect device",
+  我的雷达卡: "My Radar card",
+  连接我的卡: "Connect my card",
+  取消: "Cancel",
+  连接并记住: "Connect and remember",
+  查找带编号的卡: "Find a numbered card",
+  重新查找: "Scan again",
+  确认重新识别: "Choose again",
+  更换或重新识别卡片: "Change or identify card again",
+  "重新识别雷达卡？": "Choose a Radar card again?",
+  "正在读取配对记录…": "Loading saved card…",
+  "正在查找卡片…": "Finding cards…",
+  "首次识别时只显示带编号的雷达卡。": "Only cards advertising a number appear during setup.",
+  "只连接这张卡，不搜索其他雷达。": "Only this card will be contacted.",
+  "首次使用或升级后，请只短按目标卡的 RST，60 秒内查找并核对尾号。连接后同步一次以恢复校时。":
+    "For first setup or migration, press RST on your card only. Scan within 60 seconds, check the final digits, then connect and sync to set the clock.",
+  "本机将移除记住的卡片编号，下次连接需重新选择。系统蓝牙配对、卡片配置和相遇记录都会保留。":
+    "This phone will forget the saved card selection. Choose a card next time. Bluetooth bonds, card settings and encounters will be kept.",
+  "未找到卡片，请重试。": "No card found. Please try again.",
+  "无法读取本机配对记录。请重试，或手动重新识别卡片。":
+    "Could not read the saved card. Retry or choose the card again.",
+  "此手机未能保存配对记录，已停止连接。": "Could not save this card on your phone. Disconnected.",
+  "无法移除本机配对记录，请重试。": "Could not clear the saved card. Please try again.",
+  "附近有短编号相同的卡。请只保留目标卡在附近再试。":
+    "Several cards have the same short number. Keep only your card nearby and retry.",
+  "未找到带编号的卡。请短按目标卡的 RST，然后立即重新查找。":
+    "No numbered card found. Press RST on your card and scan again immediately.",
+  "本机已记住一张卡，只能连接该卡。": "This phone can only connect to its saved card.",
+  "未找到本机已配对的卡。请检查供电和蓝牙后重试。":
+    "Your paired card is unavailable. Check its power and Bluetooth, then try again.",
+  "系统中未找到原配对。请在设备页重新识别卡片。":
+    "The original Bluetooth bond is missing. Choose the card again in Devices.",
+  "系统尚未完成配对，请确认配对后重试。": "Bluetooth pairing is incomplete. Confirm pairing and try again.",
+  "请先识别目标卡的编号。": "Identify your card by its number first.",
+  "请先断开当前连接。": "Disconnect the current device first.",
+  "卡片编号不符，已断开，未同步任何配置或记录。":
+    "The card number did not match. Disconnected without syncing settings or records.",
   "首版协议用于开发联调。真实板卡的供电、射频与固件仍需实测。":
     "This prototype protocol is for development. Hardware performance requires further testing.",
   "此刻，想遇见怎样的人？": "Who would you like to meet?",
