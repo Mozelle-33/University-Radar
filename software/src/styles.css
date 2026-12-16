@@ -1111,13 +1111,11 @@ h1 {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: #2b102f66;
   z-index: 90;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 25px;
-  backdrop-filter: blur(5px);
 }
 .modal {
   width: 510px;
@@ -1131,14 +1129,14 @@ h1 {
   box-shadow: 0 20px 80px #31183726;
   overscroll-behavior: contain;
 }
-.modal > header {
+.dialog-content header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 25px;
   gap: 15px;
 }
-.modal > header h2 {
+.dialog-content header h2 {
   font-size: 17px;
   font-weight: 500;
 }
@@ -1976,10 +1974,10 @@ h1 {
     max-height: 88dvh;
     border-radius: 12px;
   }
-  .modal > header h2 {
+  .dialog-content header h2 {
     font-size: 16px;
   }
-  .modal > header {
+  .dialog-content header {
     margin-bottom: 20px;
   }
   .subtle {

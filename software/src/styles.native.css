@@ -220,7 +220,7 @@
     calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
 
-.native-app .modal > header {
+.native-app .dialog-content header {
   position: sticky;
   top: 0;
   z-index: 1;

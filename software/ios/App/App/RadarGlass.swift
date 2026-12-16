@@ -35,7 +35,9 @@ final class RadarGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             let titles = call.getArray("labels", String.self) ?? []
             let selected = call.getInt("selected") ?? 0
             if mode == "hidden" {
-                self.bar?.isHidden = true
+                if let bar = self.bar {
+                    self.setVisible(false, for: bar)
+                }
                 call.resolve()
                 return
             }
@@ -45,16 +47,41 @@ final class RadarGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             if self.currentMode != mode || self.labels != titles || self.bar?.superview !== host {
-                self.bar?.removeFromSuperview()
+                if let previous = self.bar {
+                    self.setVisible(false, for: previous, remove: true)
+                }
                 self.currentMode = mode
                 self.labels = titles
                 self.install(in: host, titles: titles, welcome: mode == "welcome")
             }
-            self.bar?.isHidden = false
             if let tabs = self.bar as? RadarTabBar {
                 tabs.select(selected)
             }
+            if let bar = self.bar {
+                self.setVisible(true, for: bar)
+            }
             call.resolve()
+        }
+    }
+
+    @MainActor private func setVisible(_ visible: Bool, for controls: UIView, remove: Bool = false) {
+        guard remove || controls.isUserInteractionEnabled != visible else { return }
+        controls.isUserInteractionEnabled = visible
+        controls.accessibilityElementsHidden = !visible
+        let changes = {
+            controls.alpha = visible ? 1 : 0
+            controls.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 20)
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            controls.alpha = visible ? 1 : 0
+            controls.transform = .identity
+            if remove { controls.removeFromSuperview() }
+            return
+        }
+        UIView.animate(withDuration: visible ? 0.33 : 0.18, delay: visible ? 0.08 : 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
+                       animations: changes) { _ in
+            if remove { controls.removeFromSuperview() }
         }
     }
 
@@ -86,6 +113,9 @@ final class RadarGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         controls.tintColor = UIColor(red: 0.30, green: 0.20, blue: 0.67, alpha: 1)
         controls.overrideUserInterfaceStyle = .light
+        controls.alpha = 0
+        controls.isUserInteractionEnabled = false
+        controls.transform = CGAffineTransform(translationX: 0, y: 20)
         controls.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(controls)
         let safe = host.safeAreaLayoutGuide
@@ -170,10 +200,12 @@ private final class RadarTabBar: UIVisualEffectView {
         selection = highlight.centerXAnchor.constraint(equalTo: tabs.arrangedSubviews[index].centerXAnchor)
         selection?.isActive = true
         if animated {
-            UIView.animate(withDuration: 0.36, delay: 0, usingSpringWithDamping: 0.85,
+            UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.91,
                            initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 self.contentView.layoutIfNeeded()
             }
+        } else {
+            contentView.layoutIfNeeded()
         }
     }
 }

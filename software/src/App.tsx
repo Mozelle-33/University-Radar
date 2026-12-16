@@ -1,12 +1,15 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
   type FormEvent,
 } from "react";
 import { Capacitor } from "@capacitor/core";
+import { AnimatePresence } from "motion/react";
+import { DialogLayer, PageStack, WelcomeLayer } from "./Transitions";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -105,67 +108,16 @@ function Modal({
   children: ReactNode;
   onClose: () => void;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const focusables = () =>
-      Array.from(
-        root.current?.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, [tabindex="0"]',
-        ) ?? [],
-      ).filter((el) => !el.hasAttribute("disabled"));
-    focusables()[0]?.focus();
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      if (event.key === "Tab") {
-        const items = focusables(),
-          first = items[0],
-          last = items[items.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", handler);
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", handler);
-      document.body.style.overflow = old;
-      previous?.focus();
-    };
-  }, [onClose]);
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="dialog-title"
-        ref={root}
-      >
-        <header>
-          <h2 id="dialog-title">{title}</h2>
-          <button
-            className="icon-button"
-            aria-label={t("关闭对话框")}
-            onClick={onClose}
-          >
-            <X size={20} />
-          </button>
-        </header>
-        {children}
-      </div>
-    </div>
+    <section role="dialog" aria-modal="true" aria-label={title}>
+      <header>
+        <h2>{title}</h2>
+        <button className="icon-button" aria-label={t("关闭对话框")} onClick={onClose}>
+          <X size={20} />
+        </button>
+      </header>
+      {children}
+    </section>
   );
 }
 function Pill({
@@ -649,12 +601,23 @@ export default function App() {
   const [state, setState] = useState<AppState>(loaded.state);
   const latestState = useRef(state);
   const [storageWarning, setStorageWarning] = useState(loaded.warning);
-  const [tab, setTab] = useState<Tab>("radar");
-  useEffect(() => {
+  const [navigation, navigate] = useState({ tab: "radar" as Tab, direction: 1, scroll: 0 });
+  const { tab } = navigation;
+  function setTab(next: Tab) {
+    if (tab === next) return;
+    const position = (id: Tab) => NAV.findIndex((item) => item.id === id);
+    navigate({ tab: next, direction: Math.sign(position(next) - position(tab)), scroll: window.scrollY });
+  }
+  useLayoutEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [tab]);
+  }, [tab, state.onboarded]);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const encounterOrigin = useRef<HTMLElement | null>(null);
+  function openEncounter(id: string, origin: HTMLElement) {
+    encounterOrigin.current = origin;
+    setSelectedId(id);
+  }
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<
@@ -891,6 +854,7 @@ export default function App() {
     commit({ ...initialState(), onboarded: true });
     setTab("profile");
   }
+  const screen = dialog ?? (selected ? "encounter" : null);
   const appleGlass = useAppleGlass({
     mode: !NATIVE_LAYOUT || dialog || selected ? "hidden" : state.onboarded ? "tabs" : "welcome",
     language,
@@ -1004,7 +968,7 @@ export default function App() {
       <div className="app-body" inert={!state.onboarded || undefined}>
         <header className="topbar">
           {NATIVE_LAYOUT ? (
-            <h1 className="native-title">{t(NAV.find((n) => n.id === tab)?.label ?? "")}</h1>
+            <h1 key={tab} className="native-title">{t(NAV.find((n) => n.id === tab)?.label ?? "")}</h1>
           ) : (
             <div className="breadcrumb">
               <span className="mobile-brand">
@@ -1012,7 +976,7 @@ export default function App() {
               </span>
               <span className="desktop-only">{t("我的空间")}</span>
               <ChevronRight size={13} />
-              <strong>{t(NAV.find((n) => n.id === tab)?.label ?? "")}</strong>
+              <strong key={tab}>{t(NAV.find((n) => n.id === tab)?.label ?? "")}</strong>
             </div>
           )}
           <div className="top-actions">
@@ -1034,31 +998,37 @@ export default function App() {
             </button>
           </div>
         </header>
-        <main id="main" key={tab}>
-          {STUDY_MODE && (
-            <div className="study-notice">
-              {t(
-                "本测试使用虚构记录，不会发送真实消息。资料仅保存在此浏览器，不会自动提交给团队，请勿填写真实姓名或联系方式。",
+        <PageStack
+          navigation={navigation}
+          notices={
+            <>
+              {STUDY_MODE && (
+                <div className="study-notice">
+                  {t(
+                    "本测试使用虚构记录，不会发送真实消息。资料仅保存在此浏览器，不会自动提交给团队，请勿填写真实姓名或联系方式。",
+                  )}
+                  <button
+                    type="button"
+                    className="outline compact"
+                    onClick={() => setDialog("feedback")}
+                  >
+                    {t("体验反馈")}
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className="outline compact"
-                onClick={() => setDialog("feedback")}
-              >
-                {t("体验反馈")}
-              </button>
-            </div>
-          )}
-          {storageWarning && (
-            <div role="alert" className="warning-banner">
-              {t(storageWarning)}
-            </div>
-          )}
-          {!isDemo && device?.status.warning && (
-            <div role="alert" className="warning-banner">
-              {t(device.status.warning)}
-            </div>
-          )}
+              {storageWarning && (
+                <div role="alert" className="warning-banner">
+                  {t(storageWarning)}
+                </div>
+              )}
+              {!isDemo && device?.status.warning && (
+                <div role="alert" className="warning-banner">
+                  {t(device.status.warning)}
+                </div>
+              )}
+            </>
+          }
+        >
           {!NATIVE_LAYOUT && <div className="page-heading">
             <div>
               <p className="eyebrow">
@@ -1291,7 +1261,7 @@ export default function App() {
                         encounter={e}
                         profile={profile}
                         index={index}
-                        onOpen={() => setSelectedId(e.id)}
+                        onOpen={(origin) => openEncounter(e.id, origin)}
                       />
                     ))}
                     {matches.length === 0 && (
@@ -1446,7 +1416,7 @@ export default function App() {
                     profile={profile}
                     index={i}
                     key={e.id}
-                    onOpen={() => setSelectedId(e.id)}
+                    onOpen={(origin) => openEncounter(e.id, origin)}
                   />
                 ))}
               </div>
@@ -1508,7 +1478,7 @@ export default function App() {
                         </div>
                         <button
                           className="text-button"
-                          onClick={() => setSelectedId(e.id)}
+                          onClick={(event) => openEncounter(e.id, event.currentTarget)}
                         >
                           {t("查看")}
                           <ChevronRight size={15} />
@@ -1554,7 +1524,7 @@ export default function App() {
                         </div>
                         <button
                           className="text-button"
-                          onClick={() => setSelectedId(e.id)}
+                          onClick={(event) => openEncounter(e.id, event.currentTarget)}
                         >
                           {t("管理")}
                           <ChevronRight size={15} />
@@ -1649,7 +1619,6 @@ export default function App() {
               </aside>
             </div>
           )}
-
           {!NATIVE_LAYOUT && <footer className="page-footer">
             <span>
               <Radar size={14} /> UNIVERSITY RADAR{" "}
@@ -1661,7 +1630,7 @@ export default function App() {
               {profile.mode === "student" ? t("校园模式") : t("校友模式")}
             </span>
           </footer>}
-        </main>
+        </PageStack>
       </div>
       <nav
         className="mobile-nav"
@@ -1687,79 +1656,99 @@ export default function App() {
         </div>
       )}
 
-      {!state.onboarded && (
-        <div className="welcome-backdrop">
-          <section
-            className="welcome"
-            aria-labelledby="welcome-title"
-            role="dialog"
-            aria-modal="true"
-          >
-            <header className="welcome-head">
-              <Brand />
-              {languageControl}
-            </header>
-            <div className="welcome-art">
-              <Contours />
-              <CardArtwork />
-            </div>
-            <div className="welcome-copy">
-              <h1 id="welcome-title">
-                {t("找到同频，")}
-                <br />
-                <span>{t("也保有边界。")}</span>
-              </h1>
-              <div className="welcome-point">
-                <ShieldCheck size={20} />
-                <div>
-                  <strong>{t("匿名相遇")}</strong>
-                  <p>{t("记录共同点，不获取实时定位。")}</p>
-                </div>
+      <AnimatePresence initial={false}>
+        {!state.onboarded && (
+          <WelcomeLayer key="welcome">
+            <section
+              className="welcome"
+              aria-labelledby="welcome-title"
+              role="dialog"
+              aria-modal="true"
+            >
+              <header className="welcome-head">
+                <Brand />
+                {languageControl}
+              </header>
+              <div className="welcome-art">
+                <Contours />
+                <CardArtwork />
               </div>
-              <div className="welcome-point">
-                <Eye size={20} />
-                <div>
-                  <strong>{t("自主公开")}</strong>
-                  <p>{t("真实资料和广播授权默认关闭。")}</p>
+              <div className="welcome-copy">
+                <h1 id="welcome-title">
+                  {t("找到同频，")}
+                  <br />
+                  <span>{t("也保有边界。")}</span>
+                </h1>
+                <div className="welcome-point">
+                  <ShieldCheck size={20} />
+                  <div>
+                    <strong>{t("匿名相遇")}</strong>
+                    <p>{t("记录共同点，不获取实时定位。")}</p>
+                  </div>
                 </div>
-              </div>
-              <div className="welcome-point">
-                <Handshake size={20} />
-                <div>
-                  <strong>{t("双方同意")}</strong>
-                  <p>{t("你决定分享哪些信息，以及何时撤回。")}</p>
+                <div className="welcome-point">
+                  <Eye size={20} />
+                  <div>
+                    <strong>{t("自主公开")}</strong>
+                    <p>{t("真实资料和广播授权默认关闭。")}</p>
+                  </div>
                 </div>
-              </div>
-              <button
-                className="primary full"
-                onClick={() => commit(demoState())}
-              >
-                {t("先体验演示")}
-                <ArrowRight size={17} />
-              </button>
-              {!STUDY_MODE && (
+                <div className="welcome-point">
+                  <Handshake size={20} />
+                  <div>
+                    <strong>{t("双方同意")}</strong>
+                    <p>{t("你决定分享哪些信息，以及何时撤回。")}</p>
+                  </div>
+                </div>
                 <button
-                  className="outline full"
-                  onClick={beginSetup}
+                  className="primary full"
+                  onClick={() => commit(demoState())}
                 >
-                  {t("设置我的真实设备")}
-                  <Bluetooth size={16} />
+                  {t("先体验演示")}
+                  <ArrowRight size={17} />
                 </button>
-              )}
-              <small>
-                {STUDY_MODE
-                  ? t(
-                      "本测试使用虚构记录，不会发送真实消息。资料仅保存在此浏览器，不会自动提交给团队，请勿填写真实姓名或联系方式。",
-                    )
-                  : t(
-                      "演示使用虚构资料，仅保存在本机。当前版本无云端账号与真实消息服务。",
-                    )}
-              </small>
-            </div>
-          </section>
-        </div>
-      )}
+                {!STUDY_MODE && (
+                  <button
+                    className="outline full"
+                    onClick={beginSetup}
+                  >
+                    {t("设置我的真实设备")}
+                    <Bluetooth size={16} />
+                  </button>
+                )}
+                <small>
+                  {STUDY_MODE
+                    ? t(
+                        "本测试使用虚构记录，不会发送真实消息。资料仅保存在此浏览器，不会自动提交给团队，请勿填写真实姓名或联系方式。",
+                      )
+                    : t(
+                        "演示使用虚构资料，仅保存在本机。当前版本无云端账号与真实消息服务。",
+                      )}
+                </small>
+              </div>
+            </section>
+          </WelcomeLayer>
+        )}
+      </AnimatePresence>
 
+      <AnimatePresence>
+        {screen && (
+          <DialogLayer
+            key="dialog"
+            screen={screen}
+            native={NATIVE_LAYOUT}
+            origin={selected ? encounterOrigin.current : null}
+            onClose={dialog ? closeDialog : closeEncounter}
+          >
+            {renderDialog()}
+          </DialogLayer>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  function renderDialog() {
+    return <>
       {dialog === "device" && (
         <Modal title={t("我的 nRF52832 雷达")} onClose={closeDialog}>
           <div className="note">
@@ -2256,8 +2245,8 @@ export default function App() {
           </div>
         </Modal>
       )}
-    </div>
-  );
+    </>;
+  }
 }
 
 function EncounterCard({
@@ -2269,11 +2258,11 @@ function EncounterCard({
   encounter: Encounter;
   profile: Profile;
   index: number;
-  onOpen: () => void;
+  onOpen: (origin: HTMLElement) => void;
 }) {
   const reasons = matchReasons(profile, e);
   return (
-    <button className="encounter-card" onClick={onOpen}>
+    <button className="encounter-card" onClick={(event) => onOpen(event.currentTarget)}>
       <span className={`avatar peer color-${index % 3}`}>
         {e.peerId.slice(0, 2)}
         <span className="avatar-status">

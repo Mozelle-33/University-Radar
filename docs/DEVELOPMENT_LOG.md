@@ -709,3 +709,23 @@ and padding matched on segmented read-back. Flash beyond the 41
 application pages, UICR and FICR matched the backup. COM10 and COM7
 reported the same firmware version after reboot. One USB-triggered
 buzzer pulse completed on card 1, and both match-tone switches were off.
+
+## Page and encounter transitions, 16 December 2026
+
+The violet web and mobile layouts now keep the outgoing screen visible
+during tab changes. The direction follows tab order. The entering page
+uses one transition for the heading and its content, and the navigation
+highlight moves with it. The native iOS glass controls ease out of the
+way for sheets and return when the sheet closes.
+
+Encounter details stay mounted through dismissal. Switching between the
+detail and sharing form resizes the same panel, with separate scroll
+positions and focus restoration. Reduced motion preferences apply to both
+the shared interface and the native controls.
+
+Edge checks covered all four tabs, the close button, the backdrop,
+Escape, saving and cancelling sharing choices, and the return to the
+original card. At 320 CSS pixels the scrolled detail returned to its
+previous position. A 390-pixel browser preview of the mobile layout
+confirmed the upward and downward sheet transitions. Device-level motion
+review is pending. The 37 client tests and protocol dictionary check passed.
