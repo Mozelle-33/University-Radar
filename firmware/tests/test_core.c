@@ -115,6 +115,16 @@ int main(void) {
   assert(!radar_store_valid(&store));
   store.records[store.head].sequence = saved_sequence;
   assert(radar_store_valid(&store));
+  /* The history-only USB reset must keep already issued IDs out of reuse. */
+  uint32_t following = store.next_sequence;
+  radar_store_init(&store);
+  store.next_sequence = following;
+  assert(radar_store_valid(&store) && store.count == 0);
+  assert(radar_store_page(&store, cursor, out, 8, &more) == 0 && !more);
+  assert(radar_store_add(&store, &p, now + 50000));
+  assert(radar_store_page(&store, cursor, out, 8, &more) == 1);
+  assert(out[0].sequence == following && following > cursor);
+  assert(radar_store_valid(&store));
   store.count = 65; assert(!radar_store_valid(&store));
   puts("PASS: dedup, backwards clock, ring overwrite, validation and cursor pagination");
   wire_rx_t rx; wire_reset(&rx);

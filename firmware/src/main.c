@@ -33,7 +33,7 @@
 #define LED_GREEN 26
 #define LED_BLUE 27
 #ifdef RADAR_USB_DEBUG
-#define FIRMWARE_VERSION "0.1.6-zephyr-usb"
+#define FIRMWARE_VERSION "0.1.7-zephyr-usb"
 BUILD_ASSERT(CONFIG_BT_MAX_PAIRED == 2 && !IS_ENABLED(CONFIG_BT_KEYS_OVERWRITE_OLDEST),
              "Preserve the original bond when enrolling a second client");
 #else
@@ -347,7 +347,7 @@ struct json_request {
   int32_t id, epoch, seconds, tags;
   int32_t frequencyHz, durationMs, dutyPermille;
   int8_t enabled, onMatch;
-  char *token, *peer;
+  char *token, *peer, *confirmSerial;
 #endif
 };
 static const struct json_obj_descr request_description[] = {
@@ -370,6 +370,7 @@ static const struct json_obj_descr request_description[] = {
   JSON_OBJ_DESCR_PRIM(struct json_request, durationMs, JSON_TOK_NUMBER),
   JSON_OBJ_DESCR_PRIM(struct json_request, dutyPermille, JSON_TOK_NUMBER),
   JSON_OBJ_DESCR_PRIM(struct json_request, onMatch, JSON_TOK_TRUE),
+  JSON_OBJ_DESCR_PRIM(struct json_request, confirmSerial, JSON_TOK_STRING),
 #endif
 };
 static bool config_request(struct json_request *request, radar_config_t *candidate) {
@@ -524,6 +525,34 @@ static void handle_usb_command(const struct json_request *request) {
     append("{\"ok\":true,\"bondCount\":%u,\"connected\":%s,\"encrypted\":%s,\"extraWindowMs\":%lu}",
            count, connected_now ? "true" : "false", encrypted ? "true" : "false",
            (unsigned long)k_timer_remaining_get(&wired_pairing));
+  } else if (!strcmp(request->cmd, "clearEncounters")) {
+    if (!settings_ready || flash_fault) { error_reply("settings_unavailable"); return; }
+    if (!request->confirmSerial || strcmp(request->confirmSerial, device_serial)) {
+      error_reply("serial_mismatch"); return;
+    }
+    struct bt_conn *conn = get_connection(0);
+    if (conn) bt_conn_unref(conn);
+    if (conn || bench_running() || cue_active || scanning || radar_is_active(&config, epoch_now())) {
+      error_reply("pause_and_disconnect_first"); return;
+    }
+    char last[11];
+    snprintf(last, sizeof(last), "%lu", (unsigned long)(store.next_sequence - 1));
+    if (!request->cursor || strcmp(request->cursor, last) || request->limit != store.count) {
+      error_reply("history_changed"); return;
+    }
+    uint16_t removed = store.count;
+    if (removed) {
+      radar_store_init(&next_store);
+      /* The phone may retain its last cursor and old record IDs. */
+      next_store.next_sequence = store.next_sequence;
+      if (settings_save_one("radar/store", &next_store, sizeof(next_store))) {
+        flash_fault = true; error_reply("flash_write_failed"); return;
+      }
+      store = next_store;
+      reset_sightings();
+    }
+    response_length = 0;
+    append("{\"ok\":true,\"removed\":%u,\"encounterCount\":0}", removed);
   } else if (!strcmp(request->cmd, "getConfiguration")) {
     usb_config_response();
   } else if (!strcmp(request->cmd, "clock")) {

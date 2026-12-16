@@ -864,3 +864,21 @@ missed beats, cancellation and long-tone spacing. The C suite,
 ten USB host tests, dictionary check and three ARM image checks passed.
 No synthetic match was sent. Physical light and sound timing for 0.1.6
 remains for the next real encounter during recording.
+
+## Card A restart and history reset, 16 December 2026
+
+Card A stored a second ordinary encounter in the same second as its
+observed reboot. An isolated 100 ms tone at 12.5% duty reproduced a
+restart on USB power without a battery. The reset flags were zero.
+At 3% duty the same card completed one tone and a separate series of 20
+USB tones in ten seconds without a reset. The test did not create an
+encounter. The physical cause of the power interruption has not been
+measured, and the full light and sound sequence needs field confirmation.
+
+USB 0.1.7 on A supports a serial-, cursor- and count-checked history
+clear. The application update preserved NVS and UICR. The command then
+removed two encounters. After reboot A reported zero records, one bond,
+the original AI profile and 3% duty. Card B retained its 0.1.6 image and
+had its user partition reset separately at the operator's request.
+Both cards reported zero encounters at handoff. Phone copies were
+outside the scope of the hardware clear.
