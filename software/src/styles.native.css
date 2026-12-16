@@ -212,7 +212,6 @@
 
 .native-app .modal {
   display: block;
-  width: min(100%, 560px);
   max-height: calc(100dvh - max(10px, env(safe-area-inset-top, 0px)));
   overscroll-behavior: contain;
   overflow: auto;

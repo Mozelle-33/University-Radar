@@ -395,7 +395,7 @@ button:not(:disabled):active { transform: scale(.97); }
 .card-stage:active .turn-card { transform: scale(.9); }
 
 /* Liquid surfaces and directional navigation */
-.sidebar, .topbar, .modal, .mobile-nav {
+.sidebar, .topbar, .sheet-glass, .mobile-nav {
   -webkit-backdrop-filter: blur(24px) saturate(135%);
   backdrop-filter: blur(24px) saturate(135%);
 }
@@ -633,13 +633,24 @@ button:not(:disabled):active { transform: scale(.97); }
   -webkit-backdrop-filter: blur(7px);
   backdrop-filter: blur(7px);
 }
+.sheet-frame {
+  position: relative;
+  width: min(510px, 100%);
+  border-radius: 27px;
+}
+.sheet-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1px solid white;
+  background: linear-gradient(138deg, #fdfcfef5, #f4eff7ed);
+  box-shadow: var(--rim), 0 32px 95px #2b0e3042;
+}
 .modal, .native-app .modal {
   position: relative;
   overflow-x: hidden;
-  border: 1px solid white;
-  border-radius: 27px;
-  background: linear-gradient(138deg, #fdfcfef5, #f4eff7ed);
-  box-shadow: var(--rim), 0 32px 95px #2b0e3042;
+  border-radius: inherit;
 }
 .dialog-content header h2 { font-weight: 650; }
 .dialog-content[aria-hidden="true"] {
@@ -841,7 +852,8 @@ button:not(:disabled):active { transform: scale(.97); }
 .native-app .device-state { justify-content: center; }
 .native-app .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 .native-app.has-dialog .toast { bottom: auto; }
-.native-app .modal { border-radius: 28px 28px 0 0; }
+.native-app .sheet-frame { width: min(560px, 100%); border-radius: 28px 28px 0 0; }
+.native-app .sheet-glass { transform-origin: bottom center; }
 .native-app .dialog-content header { background: #f7f5fffa; }
 .native-app main { padding-bottom: calc(102px + env(safe-area-inset-bottom, 0px)); }
 .native-app .native-title { font-size: clamp(1.1rem, 4.5vw, 1.36rem); }
@@ -853,7 +865,7 @@ button:not(:disabled):active { transform: scale(.97); }
   min-height: 100dvh;
 }
 .native-app[data-apple-glass] .welcome-copy > small { margin-block: 0; }
-.native-app[data-apple-glass] :is(.topbar,.welcome-copy,.panel,.intent-card,.device-card,.modal) {
+.native-app[data-apple-glass] :is(.topbar,.welcome-copy,.panel,.intent-card,.device-card,.sheet-glass) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: #faf9ffed;
@@ -877,7 +889,7 @@ button:not(:disabled):active { transform: scale(.97); }
 }
 @media (prefers-reduced-transparency: reduce) {
   .welcome-copy, .panel, .sidebar, .topbar, .app-shell .mobile-nav,
-  .device-card, .encounter-card, .intent-card, .modal {
+  .device-card, .encounter-card, .intent-card, .sheet-glass {
     background: var(--surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

@@ -729,3 +729,35 @@ original card. At 320 CSS pixels the scrolled detail returned to its
 previous position. A 390-pixel browser preview of the mobile layout
 confirmed the upward and downward sheet transitions. Device-level motion
 review is pending. The 37 client tests and protocol dictionary check passed.
+
+## Phone display refresh during interactions, 16 December 2026
+
+The iPhone target now opts in to ProMotion. The iOS 26 Liquid Glass
+controls request the display's peak rate for native highlight and
+visibility animations on eligible screens. The highlight starts on tap
+and continues from its displayed position if another tab is selected.
+The app respects Reduce Motion and skips the hint in Low Power Mode.
+The device workflow checks the opt-in in the compiled app.
+
+On Android 15 and newer the WebView requests the high frame rate
+category during touch. Android 12–14 use the current display mode and
+its seamless alternatives. The prior preference returns 500 ms after
+release, or immediately on cancellation or pause. Older versions keep
+the system default.
+
+The shared tab, sheet and sharing transitions use transforms and opacity.
+The glass and the text move separately when the sheet changes size.
+The glass material and animation durations are unchanged.
+
+`npm ci`, all 37 client tests, the production build, Capacitor sync,
+the protocol dictionary check, Android debug assembly and APK signature
+verification passed. In three rounds at 390 CSS pixels in Edge, the
+number of observed size changes for opening the sharing form and
+returning fell from 106 to six. Two early dismissal checks exceeded
+the timing threshold during a slow browser run. Follow-up checks
+confirmed continuous exit motion, focus restoration, seven rapid tab
+changes, and scroll restoration at 320 CSS pixels.
+
+These are browser checks. Actual presentation rates in WKWebView,
+Core Animation and Android WebView require physical high-refresh phones.
+The OS chooses the frame rate. No simulator or phone test was run.

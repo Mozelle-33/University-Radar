@@ -1,4 +1,5 @@
 import Capacitor
+import QuartzCore
 import UIKit
 
 final class RadarBridgeViewController: CAPBridgeViewController {
@@ -8,6 +9,19 @@ final class RadarBridgeViewController: CAPBridgeViewController {
             bridge?.registerPluginInstance(RadarGlassPlugin())
         }
     }
+}
+
+// Request faster presentation only for a visible motion, never a permanent
+// display link. Core Animation still controls the actual rate on each screen.
+@MainActor
+private func preferInteractiveRate(_ animation: CAAnimation, in view: UIView) {
+    guard let maximum = view.window?.windowScene?.screen.maximumFramesPerSecond,
+          maximum > 60, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+          !UIAccessibility.isReduceMotionEnabled else { return }
+    let peak = Float(maximum)
+    animation.preferredFrameRateRange = CAFrameRateRange(
+        minimum: min(80, peak), maximum: peak, preferred: peak
+    )
 }
 
 // The web layer owns navigation and profile data. Only localized labels,
@@ -68,21 +82,42 @@ final class RadarGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         guard remove || controls.isUserInteractionEnabled != visible else { return }
         controls.isUserInteractionEnabled = visible
         controls.accessibilityElementsHidden = !visible
-        let changes = {
-            controls.alpha = visible ? 1 : 0
-            controls.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 20)
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            controls.alpha = visible ? 1 : 0
-            controls.transform = .identity
+        let key = "radarVisibility"
+        let layer = controls.layer
+        let presented = layer.presentation() ?? layer
+        let fromY = presented.affineTransform().ty
+        let fromAlpha = presented.opacity
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        controls.alpha = visible ? 1 : 0
+        controls.transform = visible || reduced ? .identity : CGAffineTransform(translationX: 0, y: 20)
+        if reduced {
+            layer.removeAnimation(forKey: key)
             if remove { controls.removeFromSuperview() }
             return
         }
-        UIView.animate(withDuration: visible ? 0.33 : 0.18, delay: visible ? 0.08 : 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
-                       animations: changes) { _ in
-            if remove { controls.removeFromSuperview() }
+        let move = CABasicAnimation(keyPath: "transform.translation.y")
+        move.fromValue = fromY
+        move.toValue = controls.transform.ty
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = fromAlpha
+        fade.toValue = layer.opacity
+        let group = CAAnimationGroup()
+        group.duration = visible ? 0.33 : 0.18
+        move.duration = group.duration
+        fade.duration = group.duration
+        group.animations = [move, fade]
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        if visible {
+            group.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + 0.08
+            group.fillMode = .backwards
         }
+        preferInteractiveRate(group, in: controls)
+        CATransaction.begin()
+        if remove {
+            CATransaction.setCompletionBlock { [weak controls] in controls?.removeFromSuperview() }
+        }
+        layer.add(group, forKey: key)
+        CATransaction.commit()
     }
 
     @MainActor private func install(in host: UIView, titles: [String], welcome: Bool) {
@@ -168,7 +203,10 @@ private final class RadarTabBar: UIVisualEffectView {
                 result.font = .systemFont(ofSize: 11, weight: .medium)
                 return result
             }
-            let button = UIButton(configuration: config, primaryAction: UIAction { _ in onSelect(index) })
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                self?.select(index)
+                onSelect(index)
+            })
             button.accessibilityIdentifier = "radarTab\(index)"
             button.titleLabel?.numberOfLines = 1
             button.titleLabel?.adjustsFontSizeToFitWidth = true
@@ -196,16 +234,23 @@ private final class RadarTabBar: UIVisualEffectView {
             button.tintColor = position == index ? tintColor : .secondaryLabel
             button.accessibilityTraits = position == index ? [.button, .selected] : .button
         }
+        // A second tap can interrupt the previous slide midway between tabs.
+        let fromX = (highlight.layer.presentation() ?? highlight.layer).position.x
         selection?.isActive = false
         selection = highlight.centerXAnchor.constraint(equalTo: tabs.arrangedSubviews[index].centerXAnchor)
         selection?.isActive = true
-        if animated {
-            UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.91,
-                           initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.contentView.layoutIfNeeded()
-            }
-        } else {
-            contentView.layoutIfNeeded()
-        }
+        contentView.layoutIfNeeded()
+        let key = "radarSelection"
+        highlight.layer.removeAnimation(forKey: key)
+        guard animated, fromX != highlight.layer.position.x else { return }
+        let slide = CASpringAnimation(keyPath: "position.x")
+        slide.fromValue = fromX
+        slide.toValue = highlight.layer.position.x
+        slide.mass = 1
+        slide.stiffness = 400
+        slide.damping = 36.4
+        slide.duration = 0.38
+        preferInteractiveRate(slide, in: self)
+        highlight.layer.add(slide, forKey: key)
     }
 }

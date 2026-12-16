@@ -1118,15 +1118,10 @@ h1 {
   padding: 25px;
 }
 .modal {
-  width: 510px;
-  max-width: 100%;
   max-height: 90vh;
   max-height: 90dvh;
   overflow: auto;
-  background: var(--surface);
-  border-radius: 14px;
   padding: 26px;
-  box-shadow: 0 20px 80px #31183726;
   overscroll-behavior: contain;
 }
 .dialog-content header {

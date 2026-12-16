@@ -39,6 +39,7 @@ jobs:
           app="$RUNNER_TEMP/radar-device/Build/Products/Debug-iphoneos/App.app"
           test -f "$app/public/index.html"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.universityradar.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' "$app/Info.plist")" = true
           xcrun lipo "$app/App" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/iphone/Payload"
           ditto "$app" "$RUNNER_TEMP/iphone/Payload/App.app"
